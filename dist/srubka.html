@@ -1,0 +1,3073 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Śrubka – przygoda na stacji orbitalnej</title>
+<meta name="claude:search" content="Platformówka w stylu pikselowym: mały pomarańczowy robot zbiera znajdźki, zdobywa kartę dostępu i szuka wyjścia na sześciu poziomach stacji orbitalnej. Gracz biega, skacze, wspina się po drabinach, strzela z blastera i lata plecakiem odrzutowym, omijając kolce, kwas i lasery. Ciemne metalowe korytarze z gwiazdami za oknami, sterowanie klawiaturą lub padem, interfejs po polsku.">
+<style>
+/* Śrubka – wygląd.
+   --s = ile pikseli CSS przypada na jeden piksel gry (ustawia render.js przy zmianie okna).
+   Wszystkie rozmiary są w pikselach gry pomnożonych przez --s. */
+
+:root { --s: 3; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #05040b; }
+body { display: grid; place-items: center; }
+
+#screen {
+  position: relative; overflow: hidden;
+  width: calc(320px * var(--s)); height: calc(192px * var(--s));
+  background: #070812;
+}
+#view {
+  position: absolute; left: 0; top: calc(16px * var(--s)); overflow: hidden;
+  width: calc(320px * var(--s)); height: calc(176px * var(--s));
+  background: linear-gradient(#04040d, #0c0a22);
+}
+.stars {
+  position: absolute; inset: 0;
+  background-repeat: repeat;
+  background-size: calc(128px * var(--s)) calc(128px * var(--s));
+}
+#world {
+  position: absolute; left: 0; top: 0;
+  width: calc(var(--lw, 0) * 1px * var(--s)); height: calc(var(--lh, 0) * 1px * var(--s));
+  will-change: transform;
+}
+#hud {
+  position: absolute; left: 0; top: 0; z-index: 20;
+  width: calc(320px * var(--s)); height: calc(16px * var(--s));
+  background: #0f0e17;
+  box-shadow: inset 0 calc(-1px * var(--s)) 0 #3d3f5c;
+}
+#overlay { position: absolute; inset: 0; z-index: 30; pointer-events: none; }
+#overlay.dim { background: rgba(5, 4, 12, 0.55); }
+
+/* ---- sprite: jedna klatka z arkusza; --f = kolumna, --v = wiersz ---- */
+.spr, .beam, .bw, .stars, .ch {
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+.spr {
+  position: absolute;
+  left: calc(var(--x, 0) * 1px * var(--s)); top: calc(var(--y, 0) * 1px * var(--s));
+  width: calc(var(--w) * 1px * var(--s)); height: calc(var(--h) * 1px * var(--s));
+  background-repeat: no-repeat;
+  background-size: calc(var(--bw) * 1px * var(--s)) calc(var(--bh) * 1px * var(--s));
+  background-position: calc(var(--f, 0) * var(--w) * -1px * var(--s)) calc(var(--v, 0) * var(--h) * -1px * var(--s));
+}
+.tile { left: calc(var(--tx) * 16px * var(--s)); top: calc(var(--ty) * 16px * var(--s)); }
+.ent { will-change: transform; }
+.hit { filter: brightness(3) saturate(0); }
+
+/* wspólny zegar animacji: game ustawia data-a2 (0–1) i data-a4 (0–3) na #world */
+#world[data-a2="1"] .a2 { --f: 1; }
+#world[data-a4="1"] .a4 { --f: 1; }
+#world[data-a4="2"] .a4 { --f: 2; }
+#world[data-a4="3"] .a4 { --f: 3; }
+
+/* tylna ściana: jeden element na poziomy odcinek, tło powtarzane */
+.bw {
+  position: absolute; z-index: 0;
+  left: calc(var(--tx) * 16px * var(--s)); top: calc(var(--ty) * 16px * var(--s));
+  width: calc(var(--len) * 16px * var(--s)); height: calc(16px * var(--s));
+  background-repeat: repeat;
+  background-size: calc(32px * var(--s)) calc(32px * var(--s));
+  background-position: calc(var(--ox) * -1px * var(--s)) calc(var(--oy) * -1px * var(--s));
+}
+
+/* promień lasera: jeden wysoki element, wzór powtarzany w pionie */
+.beam {
+  position: absolute;
+  left: calc(var(--tx) * 16px * var(--s)); top: calc(var(--ty) * 16px * var(--s));
+  width: calc(16px * var(--s)); height: calc(var(--len) * 16px * var(--s));
+  background-repeat: repeat-y;
+  background-size: calc(32px * var(--s)) calc(16px * var(--s));
+  background-position: calc(var(--f, 0) * -16px * var(--s)) 0;
+}
+.beam.off { display: none; }
+
+/* gracz: kontener z warstwami (plecak, ciało, blaster, płomień) */
+.player { position: absolute; left: 0; top: 0; width: calc(16px * var(--s)); height: calc(16px * var(--s)); }
+.player > .spr { --f: 0; }
+.player > .flame { --x: 0; --y: 15; }
+
+.particle { position: absolute; left: 0; top: 0; width: calc(2px * var(--s)); height: calc(2px * var(--s)); }
+
+/* ---- napisy: jeden <i> na znak, klatka z arkusza czcionki ---- */
+.txt {
+  position: absolute; display: flex;
+  left: calc(var(--x, 0) * 1px * var(--s)); top: calc(var(--y, 0) * 1px * var(--s));
+}
+.txt .ch {
+  display: block; flex: none;
+  width: calc(6px * var(--z, 1) * var(--s)); height: calc(11px * var(--z, 1) * var(--s));
+  background-repeat: no-repeat;
+  background-size: calc(var(--bw) * 1px * var(--z, 1) * var(--s)) calc(11px * var(--z, 1) * var(--s));
+  background-position: calc(var(--f, 0) * -6px * var(--z, 1) * var(--s)) 0;
+}
+.popup { will-change: transform; }
+
+/* ---- pasek stanu i panele ---- */
+#hud .off { opacity: 0.25; filter: grayscale(1); }
+#hud .gone { display: none; }
+.fuel {
+  position: absolute;
+  left: calc(var(--x) * 1px * var(--s)); top: calc(var(--y) * 1px * var(--s));
+  width: calc(76px * var(--s)); height: calc(5px * var(--s));
+  background: #262335; border: calc(1px * var(--s)) solid #6b6f8e;
+}
+.fuel > div { width: calc(var(--fw, 74) * 1px * var(--s)); height: 100%; background: #ffd34d; }
+.fuel.low > div { background: #f0484f; }
+.panel {
+  position: absolute;
+  left: calc(var(--x) * 1px * var(--s)); top: calc(var(--y) * 1px * var(--s));
+  width: calc(var(--pw) * 1px * var(--s)); height: calc(var(--ph) * 1px * var(--s));
+  background: rgba(15, 14, 23, 0.92);
+  border: calc(2px * var(--s)) solid #3d3f5c;
+  box-shadow: 0 0 0 calc(1px * var(--s)) #0f0e17;
+}
+</style>
+</head>
+<body>
+<!-- Cały obraz gry to elementy <div>. Nie ma tu <canvas> na ekranie:
+     canvas służy tylko raz, przy starcie, do zamiany grafiki pikselowej z kodu na obrazki PNG. -->
+<div id="screen">
+  <div id="view">
+    <div id="stars-far" class="stars s-starsFar"></div>
+    <div id="stars-near" class="stars s-starsNear"></div>
+    <div id="world"></div>
+  </div>
+  <div id="hud"></div>
+  <div id="overlay"></div>
+</div>
+<noscript>Ta gra potrzebuje JavaScriptu.</noscript>
+<!-- zwykłe skrypty (bez modułów), żeby gra działała także otwarta prosto z dysku (file://) -->
+<script>/* js/config.js */
+'use strict';
+/* Śrubka – stałe gry.
+   Jednostki: piksel gry (px) i sekunda (s). Ekran ma 320×192 px gry,
+   a przeglądarka powiększa go całkowitą liczbą pikseli urządzenia. */
+
+const CFG = Object.freeze({
+  TILE: 16,
+  SCREEN_W: 320, SCREEN_H: 192,
+  HUD_H: 16,
+  VIEW_W: 320, VIEW_H: 176,          // pole gry pod paskiem stanu
+
+  STEP: 1 / 60,                      // stały krok symulacji
+  MAX_FRAME: 0.25,                   // tyle najwyżej doliczamy z jednej klatki
+
+  // --- gracz ---
+  P_W: 10, P_H: 13,                  // prostokąt kolizji
+  P_SPR_X: -3, P_SPR_Y: -3,          // położenie sprite'a 16×16 względem prostokąta
+  RUN_MAX: 90,
+  ACC_GROUND: 900, DEC_GROUND: 1300,
+  ACC_AIR: 650, DEC_AIR: 260,
+  GRAVITY: 900, MAX_FALL: 260,
+  JUMP_V: 280, JUMP_CUT: 0.45,       // puszczenie skoku w locie mnoży vy przez JUMP_CUT
+  COYOTE: 0.08, JUMP_BUFFER: 0.12,   // „czas kojota” i bufor wciśnięcia skoku
+  CLIMB_V: 64,
+  JET_ACC: 1550, JET_MAX_UP: 130, JET_FUEL: 4.0,
+  FUEL_CAN: 2.0,
+  SHOT_V: 260, SHOT_COOLDOWN: 0.22, SHOT_MAX: 2, SHOT_RANGE: 230,
+  INVULN: 1.6,
+  LIVES: 3, MAX_LIVES: 9, EXTRA_LIFE_EVERY: 20000,
+  DROP_THROUGH: 0.18,                // tyle czasu ignorujemy pomosty po zeskoku w dół
+
+  // --- otoczenie i wrogowie ---
+  CRAWLER_V: 28,
+  DRONE_V: 40, DRONE_BOB: 4,
+  TURRET_RANGE: 150, TURRET_COOLDOWN: 1.8, EBULLET_V: 120,
+  PLATFORM_V: 32,
+  LASER_PERIOD: 3.0, LASER_ON: 1.3, LASER_WARN: 0.45,
+  FUEL_RESPAWN: 8,
+
+  SCORE: Object.freeze({
+    nut: 50, crystal: 100, chip: 250, gear: 500, key: 1000,
+    crawler: 200, drone: 300, turret: 500,
+  }),
+  LEVEL_BONUS: 1000,                 // × numer poziomu
+  ALL_BONUS: 2000,                   // za zebranie wszystkich znajdziek
+});
+</script>
+<script>/* js/art.js */
+'use strict';
+/* Śrubka – grafika pikselowa, część 1: paleta, bufor pikseli, sprite'y rysowane ręcznie.
+   Nie ma tu ani jednego pliku graficznego: wszystko to dane w kodzie.
+   gfx.js zamienia te bufory na obrazki (canvas → data URL) i klasy CSS.
+   Plik nie używa DOM, więc da się go wczytać w node (dev/check.js). */
+
+// Jeden znak = jeden kolor. '.' = przezroczysty.
+const PALETTE = {
+  k: '#0f0e17', K: '#262335', g: '#3d3f5c', G: '#6b6f8e', h: '#a3a8c3', W: '#eef0f6',
+  o: '#d9661f', O: '#f59a3b', y: '#ffd34d', Y: '#fff3a8',
+  c: '#1fa6d9', C: '#6fe3ff', b: '#23408e', B: '#3f74e0',
+  r: '#b8242f', R: '#f0484f', p: '#6a2fa6', P: '#b56cf0',
+  n: '#1f7a3c', N: '#3fcf5e', M: '#8ff0a4',
+  m: '#5a3d2b', u: '#93653f', s: '#0a0c1e',
+};
+
+// Bufor pikseli: tablica znaków palety (null = przezroczysty).
+class Pix {
+  constructor(w, h) { this.w = w; this.h = h; this.d = new Array(w * h).fill(null); }
+  get(x, y) { return (x < 0 || y < 0 || x >= this.w || y >= this.h) ? null : this.d[y * this.w + x]; }
+  set(x, y, c) { if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.d[y * this.w + x] = c; }
+  rect(x, y, w, h, c) { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.set(x + i, y + j, c); return this; }
+  hline(x0, x1, y, c) { for (let x = x0; x <= x1; x++) this.set(x, y, c); return this; }
+  vline(x, y0, y1, c) { for (let y = y0; y <= y1; y++) this.set(x, y, c); return this; }
+  clone() { const p = new Pix(this.w, this.h); p.d = this.d.slice(); return p; }
+  // nakłada nieprzezroczyste piksele innego bufora
+  blit(src, dx = 0, dy = 0) {
+    for (let y = 0; y < src.h; y++) for (let x = 0; x < src.w; x++) {
+      const c = src.d[y * src.w + x];
+      if (c !== null) this.set(dx + x, dy + y, c);
+    }
+    return this;
+  }
+  flipX() { const p = new Pix(this.w, this.h); for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) p.set(this.w - 1 - x, y, this.get(x, y)); return p; }
+  flipY() { const p = new Pix(this.w, this.h); for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) p.set(x, this.h - 1 - y, this.get(x, y)); return p; }
+  // obrys: każdy pusty piksel stykający się bokiem z wypełnionym dostaje kolor c
+  outline(c = 'k') {
+    const src = this.clone();
+    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) {
+      if (src.get(x, y) !== null) continue;
+      if (src.get(x - 1, y) || src.get(x + 1, y) || src.get(x, y - 1) || src.get(x, y + 1)) this.set(x, y, c);
+    }
+    return this;
+  }
+  // z tablicy napisów; każdy wiersz musi mieć tę samą długość
+  static parse(rows, name = '?') {
+    const w = rows[0].length;
+    const p = new Pix(w, rows.length);
+    rows.forEach((row, y) => {
+      if (row.length !== w) throw new Error(`sprite ${name}: wiersz ${y} ma ${row.length} znaków zamiast ${w}`);
+      for (let x = 0; x < w; x++) {
+        const ch = row[x];
+        if (ch === '.') continue;
+        if (!(ch in PALETTE)) throw new Error(`sprite ${name}: nieznany kolor '${ch}' (wiersz ${y})`);
+        p.set(x, y, ch);
+      }
+    });
+    return p;
+  }
+}
+
+// Arkusz: klatki (kolumny) × warianty (wiersze), wszystkie tego samego rozmiaru.
+function makeSheet(grid) {
+  const rows = Array.isArray(grid[0]) ? grid : [grid];
+  const fw = rows[0][0].w, fh = rows[0][0].h;
+  const cols = Math.max(...rows.map(r => r.length));
+  const sheet = new Pix(cols * fw, rows.length * fh);
+  rows.forEach((r, j) => r.forEach((f, i) => sheet.blit(f, i * fw, j * fh)));
+  return { pix: sheet, fw, fh, cols, rows: rows.length };
+}
+
+const E16 = '................';
+
+// ---------- Śrubka (patrzy w prawo; w lewo odwraca go CSS) ----------
+const ROBOT_TOP = [
+  E16,
+  '........R.......',   // żarówka na antenie
+  '........G.......',
+  '........G.......',
+  '....OOOOOOOO....',
+  '...OOOOOOOOOO...',
+  '...OOKKKKKKKO...',
+  '...OOKbbCbCKO...',   // wizjer z oczami
+  '...OOKbbCbCKO...',
+  '...OOKKKKKKKO...',
+  '...oOOOOOOOOo...',
+  '....oOOyyOOo....',   // tułów z lampką
+  '...GoOOOOOOoG...',   // ramiona
+  '....oooooooo....',
+];
+const ROBOT_BACK = [   // wiersze 6–9 widziane od tyłu (na drabinie)
+  '...OOOOOOOOOO...',
+  '...OOoOOOOoOO...',
+  '...OOoOOOOoOO...',
+  '...OOOOOOOOOO...',
+];
+const ROBOT_LEGS = {
+  stand:  ['....GG....GG....', '....KKK...KKK...'],
+  stride: ['...GG......GG...', '..KKK......KKK..'],
+  pass:   ['......GGGG......', '......KKKKK.....'],
+  jump:   ['...GG.....GG....', '...KK......KK...'],
+};
+
+function robotFrame(legs, opt = {}) {
+  const rows = ROBOT_TOP.slice();
+  if (opt.bulb) rows[1] = rows[1].replace('R', opt.bulb);
+  if (opt.blink) { rows[7] = '...OOKbbbbbKO...'; rows[8] = '...OOKbbBbBKO...'; }
+  if (opt.back) for (let i = 0; i < 4; i++) rows[6 + i] = ROBOT_BACK[i];
+  rows.push(...ROBOT_LEGS[legs]);
+  return Pix.parse(rows, 'robot').outline('k');
+}
+
+// kolejność klatek – używa jej entities.js (Player.frame)
+const ROBOT_FRAMES = {
+  idle: 0, idle2: 1, blink: 2, run0: 3, run1: 4, jump: 5, fall: 6, climb0: 7, climb1: 8,
+};
+
+const SPRITE_ROWS = {
+  jetpack: [
+    E16, E16, E16, E16, E16, E16, E16, E16, E16,
+    '.hh.............',
+    '.hG.............',
+    '.hG.............',
+    '.GG.............',
+    '.gG.............',
+    '..g.............',
+    E16,
+  ],
+  gun: [
+    E16, E16, E16, E16, E16, E16, E16, E16, E16, E16, E16,
+    '............hh..',
+    '...........GGGhW',
+    '............g...',
+    E16, E16,
+  ],
+  flameA: ['.YY.', 'YyyY', '.yy.', '.OO.', '.oo.', '..o.', '....'],
+  flameB: ['.YY.', '.yy.', 'YyyY', '.Oo.', '..o.', '.o..', '....'],
+  lifeIcon: [
+    '........',
+    '..OOOO..',
+    '.OKKKKO.',
+    '.OKCKCO.',
+    '.OKKKKO.',
+    '.oOOOOo.',
+    '..oooo..',
+    '........',
+  ],
+  // ---------- wrogowie ----------
+  crawlerA: [
+    E16, E16, E16, E16, E16, E16, E16,
+    '.....PPPPP......',
+    '...PPPPPPPPP....',
+    '..PPPpPPPpPPP...',
+    '..PPPPPPPPPPPRR.',
+    '..pppppppppppRR.',
+    '..GGGGGGGGGGGGG.',
+    '...h..h..h..h...',
+    '..h..h..h..h....',
+    E16,
+  ],
+  crawlerB: [
+    E16, E16, E16, E16, E16, E16, E16,
+    '.....PPPPP......',
+    '...PPPPPPPPP....',
+    '..PPPpPPPpPPP...',
+    '..PPPPPPPPPPPRR.',
+    '..pppppppppppRR.',
+    '..GGGGGGGGGGGGG.',
+    '...h..h..h..h...',
+    '....h..h..h..h..',
+    E16,
+  ],
+  droneA: [
+    E16,
+    '..hhhhh.hhhhh...',
+    '.......GG.......',
+    '.....BBBBBB.....',
+    '....BBBBBBBB....',
+    '...BBBKKKKBBB...',
+    '...BBKRRyRKBB...',
+    '...BBKRRRRKBB...',
+    '...BBBKKKKBBB...',
+    '....bBBBBBBb....',
+    '.....bbbbbb.....',
+    '......G..G......',
+    '......c..c......',
+    E16, E16, E16,
+  ],
+  droneB: [
+    E16,
+    '......hhhh......',
+    '.......GG.......',
+    '.....BBBBBB.....',
+    '....BBBBBBBB....',
+    '...BBBKKKKBBB...',
+    '...BBKRyRRKBB...',
+    '...BBKRRRRKBB...',
+    '...BBBKKKKBBB...',
+    '....bBBBBBBb....',
+    '.....bbbbbb.....',
+    '......G..G......',
+    '......C..C......',
+    E16, E16, E16,
+  ],
+  turretA: [
+    E16, E16, E16, E16, E16, E16, E16,
+    '......hhhh......',
+    '.....hGGGGh.....',
+    '....hGGRRGGhhhh.',
+    '....GGGGGGGGGGW.',
+    '....GGGGGGGG....',
+    '...gggggggggg...',
+    '..gggggggggggg..',
+    '..KKKKKKKKKKKK..',
+    '..KKKKKKKKKKKK..',
+  ],
+  turretB: [
+    E16, E16, E16, E16, E16, E16, E16,
+    '......hhhh......',
+    '.....hGGGGh.....',
+    '....hGGyyGGhhhhy',
+    '....GGGGGGGGGGWy',
+    '....GGGGGGGG....',
+    '...gggggggggg...',
+    '..gggggggggggg..',
+    '..KKKKKKKKKKKK..',
+    '..KKKKKKKKKKKK..',
+  ],
+  shotA: ['.cCCCCc.', 'cCWWWWCc', '.cCCCCc.'],
+  shotB: ['..cCCc..', 'cCWWWWWc', '..cCCc..'],
+  ebulletA: ['.RR.', 'RyyR', 'RyyR', '.RR.'],
+  ebulletB: ['.rr.', 'rYYr', 'rYYr', '.rr.'],
+  // ---------- znajdźki ----------
+  nutA: [
+    E16, E16, E16, E16, E16,
+    '......hhhh......',
+    '.....hWhhhG.....',
+    '....hWh..hGG....',
+    '....hhh..GGG....',
+    '.....hGGGGG.....',
+    '......GGGG......',
+    E16, E16, E16, E16, E16,
+  ],
+  nutB: [
+    E16, E16, E16, E16, E16,
+    '......hhhh......',
+    '.....hhhWhG.....',
+    '....hhh..WGG....',
+    '....hhh..GGG....',
+    '.....hGGGGG.....',
+    '......GGGG......',
+    E16, E16, E16, E16, E16,
+  ],
+  crystalA: [
+    E16, E16, E16, E16,
+    '.....CCCCCC.....',
+    '....CWCCCCWC....',
+    '...cCCCCCCCCc...',
+    '....cCCCCCCc....',
+    '.....cCCCCc.....',
+    '......cCCc......',
+    '.......cc.......',
+    E16, E16, E16, E16, E16,
+  ],
+  crystalB: [
+    E16, E16, E16, E16,
+    '.....CCCCCC.....',
+    '....CCCWCCCC....',
+    '...cCCCCCCWCc...',
+    '....cCCCCCCc....',
+    '.....cCCCCc.....',
+    '......cCCc......',
+    '.......cc.......',
+    E16, E16, E16, E16, E16,
+  ],
+  chipA: [
+    E16, E16, E16, E16,
+    '.....y.y.y......',
+    '....NNNNNNN.....',
+    '...yNnnnnnNy....',
+    '....NnKKKnN.....',
+    '...yNnKKKnNy....',
+    '....NnnnnnN.....',
+    '...yNNNNNNNy....',
+    '.....y.y.y......',
+    E16, E16, E16, E16,
+  ],
+  chipB: [
+    E16, E16, E16, E16,
+    '.....y.y.y......',
+    '....NNNNNNN.....',
+    '...yNnnnnnNy....',
+    '....NnKCKnN.....',
+    '...yNnCWCnNy....',
+    '....NnnnnnN.....',
+    '...yNNNNNNNy....',
+    '.....y.y.y......',
+    E16, E16, E16, E16,
+  ],
+  gearA: [
+    E16, E16, E16,
+    '.......yy.......',
+    '...y..yyyy..y...',
+    '...yyyyyyyyyy...',
+    '....yyYYYYyy....',
+    '..yyyYy..yYyyy..',
+    '..yyyYy..yYyyy..',
+    '....yyYYYYyy....',
+    '...yyyyyyyyyy...',
+    '...y..yyyy..y...',
+    '.......yy.......',
+    E16, E16, E16,
+  ],
+  gearB: [
+    E16, E16, E16,
+    '.......yy.......',
+    '...y..yyyy..y...',
+    '...yyyyyyyyyy...',
+    '....yyWYYYyy....',
+    '..yyyYy..yYyyy..',
+    '..yyyYy..yYyyy..',
+    '....yyYYYYyy....',
+    '...yyyyyyyyyy...',
+    '...y..yyyy..y...',
+    '.......yy.......',
+    E16, E16, E16,
+  ],
+  keyA: [
+    E16, E16, E16, E16,
+    '...WWWWWWWWWW...',
+    '...WRRRRRRRRW...',
+    '...WRRRRRRRRW...',
+    '...WWWWWWWWWW...',
+    '...WyyWhhhhhW...',
+    '...WyyWWWWWWW...',
+    '...hhhhhhhhhh...',
+    E16, E16, E16, E16, E16,
+  ],
+  keyB: [
+    E16, E16, E16, E16,
+    '...WWWWWWWWWW...',
+    '...WRRRRRRYRW...',
+    '...WRRRRRYRRW...',
+    '...WWWWWWWWWW...',
+    '...WyyWhhhhhW...',
+    '...WyyWWWWWWW...',
+    '...hhhhhhhhhh...',
+    E16, E16, E16, E16, E16,
+  ],
+  blasterA: [
+    E16, E16, E16, E16, E16, E16,
+    '...GGGGGGGGGh...',
+    '..GhhhhhhhhhCW..',
+    '..GGGGCCGGGGG...',
+    '..GGG...........',
+    '..GGG...........',
+    '..gg............',
+    E16, E16, E16, E16,
+  ],
+  blasterB: [
+    E16, E16, E16, E16, E16, E16,
+    '...GGGGGGGGGh...',
+    '..GhhhhhhhhhCW..',
+    '..GGGGWCGGGGG...',
+    '..GGG...........',
+    '..GGG...........',
+    '..gg............',
+    E16, E16, E16, E16,
+  ],
+  jetpackA: [
+    E16, E16, E16,
+    '.....hh..hh.....',
+    '....hWGhhWGh....',
+    '....hGGhhGGh....',
+    '....hGGhhGGh....',
+    '....hGGRRGGh....',
+    '....hGGRRGGh....',
+    '....hGGhhGGh....',
+    '....hGGhhGGh....',
+    '.....gg..gg.....',
+    '.....oo..oo.....',
+    E16, E16, E16,
+  ],
+  jetpackB: [
+    E16, E16, E16,
+    '.....hh..hh.....',
+    '....hWGhhWGh....',
+    '....hGGhhGGh....',
+    '....hGGhhGGh....',
+    '....hGGyyGGh....',
+    '....hGGyyGGh....',
+    '....hGGhhGGh....',
+    '....hGGhhGGh....',
+    '.....gg..gg.....',
+    '.....oo..oo.....',
+    E16, E16, E16,
+  ],
+  fuel: [
+    E16, E16, E16,
+    '.....GGG........',
+    '....RRRRRRR.....',
+    '...RRRRRRRRR....',
+    '...RRyyyyRRR....',
+    '...RRyRRRRRR....',
+    '...RRyyyRRRR....',
+    '...RRyRRRRRR....',
+    '...RRyRRRRRR....',
+    '...RRRRRRRRR....',
+    '...rrrrrrrrr....',
+    E16, E16, E16,
+  ],
+  lifeA: [
+    E16, E16,
+    '......hhhh......',
+    '....NNNNNNNN....',
+    '....NMNNNNNN....',
+    '....NMNNWNNN....',
+    '....NMNWWWNN....',
+    '....NMNNWNNN....',
+    '....NMNNNNNN....',
+    '....NMNNNNNN....',
+    '....NNNNNNNN....',
+    '....nnnnnnnn....',
+    '....nnnnnnnn....',
+    E16, E16, E16,
+  ],
+  lifeB: [
+    E16, E16,
+    '......hhhh......',
+    '....NNNNNNNN....',
+    '....NMNNNNNN....',
+    '....NMNNYNNN....',
+    '....NMNYYYNN....',
+    '....NMNNYNNN....',
+    '....NMNNNNNN....',
+    '....NMNNNNNN....',
+    '....NNNNNNNN....',
+    '....nnnnnnnn....',
+    '....nnnnnnnn....',
+    E16, E16, E16,
+  ],
+  checkpoint: [
+    E16,
+    '......hhhh......',
+    '.....hRRRRh.....',
+    '.....hRRRRh.....',
+    '......hhhh......',
+    '.......GG.......',
+    '.......GG.......',
+    '.......GG.......',
+    '.......GG.......',
+    '.......GG.......',
+    '.......GG.......',
+    '.......GG.......',
+    '.......GG.......',
+    '.....gggggg.....',
+    '....GGGGGGGG....',
+    '....gggggggg....',
+  ],
+};
+
+// Sprite z SPRITE_ROWS, z obrysem albo bez.
+function spr(name, outline = true) {
+  const p = Pix.parse(SPRITE_ROWS[name], name);
+  return outline ? p.outline('k') : p;
+}
+
+// Zamienia kolor w kopii bufora (np. lampka punktu kontrolnego).
+function recolor(p, from, to) {
+  const q = p.clone();
+  q.d = q.d.map(c => (c === from ? to : c));
+  return q;
+}
+
+// Arkusze z postaciami i przedmiotami. Część proceduralną dopisuje art_proc.js.
+const ART = { sheets: {} };
+
+ART.buildSprites = function () {
+  const S = ART.sheets;
+  const R = robotFrame;
+  S.robot = makeSheet([
+    R('stand'), R('stand', { bulb: 'y' }), R('stand', { blink: true }),
+    R('stride'), R('pass'), R('jump'), R('stride', { bulb: 'y' }),
+    R('stride', { back: true }), R('pass', { back: true }),
+  ]);
+  S.jetpackOn = makeSheet([spr('jetpack')]);
+  S.gunOn = makeSheet([spr('gun')]);
+  S.flame = makeSheet([spr('flameA', false), spr('flameB', false)]);
+  S.lifeIcon = makeSheet([spr('lifeIcon')]);
+  S.crawler = makeSheet([spr('crawlerA'), spr('crawlerB')]);
+  S.drone = makeSheet([spr('droneA'), spr('droneB')]);
+  S.turret = makeSheet([spr('turretA'), spr('turretB')]);
+  S.shot = makeSheet([spr('shotA', false), spr('shotB', false)]);
+  S.ebullet = makeSheet([spr('ebulletA', false), spr('ebulletB', false)]);
+  for (const n of ['nut', 'crystal', 'chip', 'gear', 'key', 'blaster', 'jetpack', 'life']) {
+    S['i_' + n] = makeSheet([spr(n + 'A'), spr(n + 'B')]);
+  }
+  S.i_fuel = makeSheet([spr('fuel'), spr('fuel')]);
+  const cp = spr('checkpoint');
+  S.checkpoint = makeSheet([cp, recolor(cp, 'R', 'N'), recolor(cp, 'R', 'M')]);
+};
+</script>
+<script>/* js/art_proc.js */
+'use strict';
+/* Śrubka – grafika pikselowa, część 2: rzeczy generowane kodem.
+   Autotiling: ściana ma 16 wariantów zależnie od tego, z których stron (góra, prawo, dół, lewo)
+   sąsiaduje z pustym polem. Bit 1 = góra odsłonięta, 2 = prawo, 4 = dół, 8 = lewo. */
+
+// Prosty generator liczb pseudolosowych (mulberry32) – ta sama grafika przy każdym uruchomieniu.
+function rng(seed) {
+  return function () {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function metalTile(mask) {
+  const p = new Pix(16, 16).rect(0, 0, 16, 16, 'g');
+  p.hline(1, 14, 1, 'G'); p.vline(1, 1, 14, 'G');        // faza płyty
+  p.hline(1, 14, 14, 'K'); p.vline(14, 1, 14, 'K');
+  for (const [x, y] of [[3, 3], [12, 3], [3, 12], [12, 12]]) { p.set(x, y, 'h'); p.set(x + 1, y + 1, 'K'); }
+  if (mask & 1) { p.hline(0, 15, 0, 'h'); p.hline(0, 15, 1, 'G'); p.hline(0, 15, 2, 'g'); }
+  if (mask & 8) p.vline(0, 0, 15, 'G');
+  if (mask & 2) p.vline(15, 0, 15, 'k');
+  if (mask & 4) p.hline(0, 15, 15, 'k');
+  if ((mask & 9) === 9) p.set(0, 0, 'W');
+  return p;
+}
+
+function rockTile(mask, v) {
+  const r = rng(7001 + v * 131);
+  const p = new Pix(16, 16).rect(0, 0, 16, 16, 'm');
+  for (let i = 0; i < 9; i++) {                          // grudki
+    const x = (r() * 15) | 0, y = (r() * 15) | 0;
+    p.set(x, y, 'u'); p.set(x + 1, y, 'u'); p.set(x, y + 1, 'K'); p.set(x + 1, y + 1, 'K');
+  }
+  for (let i = 0; i < 14; i++) p.set((r() * 16) | 0, (r() * 16) | 0, r() < 0.5 ? 'K' : 'u');
+  if (mask & 1) {
+    for (let x = 0; x < 16; x++) {
+      const d = (r() * 2) | 0;
+      p.set(x, 0, d ? 'O' : 'u'); p.set(x, 1, 'u'); p.set(x, 2, d ? 'm' : 'u'); p.set(x, 3, 'K');
+    }
+  }
+  if (mask & 8) p.vline(0, (mask & 1) ? 1 : 0, 15, 'K');
+  if (mask & 2) p.vline(15, 0, 15, 'k');
+  if (mask & 4) { p.hline(0, 15, 15, 'k'); p.hline(0, 15, 14, 'K'); }
+  return p;
+}
+
+function crateTile() {
+  const p = new Pix(16, 16).rect(0, 0, 16, 16, 'u');
+  for (let i = 0; i < 16; i++) { p.set(i, i, 'm'); p.set(15 - i, i, 'm'); }
+  p.rect(0, 0, 16, 2, 'm').rect(0, 14, 16, 2, 'm').rect(0, 0, 2, 16, 'm').rect(14, 0, 2, 16, 'm');
+  p.hline(0, 15, 0, 'y'); p.vline(0, 0, 15, 'y');
+  p.hline(0, 15, 15, 'k'); p.vline(15, 0, 15, 'k');
+  for (const [x, y] of [[2, 2], [13, 2], [2, 13], [13, 13]]) p.set(x, y, 'h');
+  return p;
+}
+
+function girderTile() {
+  const p = new Pix(16, 16);
+  p.hline(0, 15, 0, 'h'); p.hline(0, 15, 1, 'G');
+  for (let y = 2; y <= 4; y++) for (let x = 0; x < 16; x++) if ((x + y) % 6 === 0 || (x - y + 12) % 6 === 0) p.set(x, y, 'G');
+  p.hline(0, 15, 5, 'G'); p.hline(0, 15, 6, 'k');
+  return p;
+}
+
+function ladderTile() {
+  const p = new Pix(16, 16);
+  p.vline(2, 0, 15, 'h'); p.vline(3, 0, 15, 'G'); p.vline(12, 0, 15, 'h'); p.vline(13, 0, 15, 'G');
+  for (const y of [2, 7, 12]) { p.hline(4, 11, y, 'h'); p.hline(4, 11, y + 1, 'g'); }
+  return p;
+}
+
+function spikesTile() {
+  const p = new Pix(16, 16);
+  for (let i = 0; i < 3; i++) {
+    const cx = i * 5 + 3;
+    for (let y = 5; y <= 14; y++) {
+      const half = Math.round(((y - 5) / 9) * 2.4);
+      for (let x = cx - half; x <= cx + half; x++) p.set(x, y, x < cx ? 'h' : x === cx ? 'W' : 'G');
+    }
+  }
+  p.hline(0, 15, 15, 'g');
+  return p.outline('k');
+}
+
+function acidTile(frame, surface) {
+  const p = new Pix(16, 16);
+  for (let x = 0; x < 16; x++) {
+    const wy = surface ? 4 + Math.round(Math.sin((x / 16 + frame / 4) * Math.PI * 2) * 1.2) : -2;
+    if (surface) { p.set(x, wy, 'M'); p.set(x, wy + 1, 'N'); }
+    for (let y = wy + 2; y < 16; y++) p.set(x, y, 'n');
+  }
+  const bubbles = [[3, 13], [10, 9], [7, 15], [13, 14]];
+  for (const [bx, by] of bubbles) {
+    const y = by - frame * 3;
+    if (y > (surface ? 7 : 0)) p.set(bx, y, 'N');
+  }
+  return p;
+}
+
+function emitterTile() {
+  const p = new Pix(16, 16);
+  p.rect(2, 0, 12, 6, 'G'); p.hline(2, 13, 0, 'h'); p.hline(2, 13, 5, 'K');
+  p.rect(4, 6, 8, 2, 'g'); p.rect(6, 8, 4, 2, 'R'); p.set(7, 8, 'W');
+  return p.outline('k');
+}
+
+function beamTile(frame, warn) {
+  const p = new Pix(16, 16);
+  if (warn) {
+    for (let y = frame; y < 16; y += 2) { p.set(7, y, 'r'); p.set(8, y, 'r'); }
+  } else {
+    p.vline(7, 0, 15, 'W'); p.vline(8, 0, 15, frame ? 'Y' : 'W');
+    p.vline(6, 0, 15, 'R'); p.vline(9, 0, 15, 'R');
+    if (!frame) { p.vline(5, 0, 15, 'r'); p.vline(10, 0, 15, 'r'); }
+  }
+  return p;
+}
+
+// Okno: ramka tylko od strony, gdzie sąsiad nie jest oknem; środek przezroczysty (widać gwiazdy).
+function windowTile(mask) {
+  const p = new Pix(16, 16);
+  if (mask & 1) { p.hline(0, 15, 0, 'g'); p.hline(0, 15, 1, 'G'); }
+  if (mask & 4) { p.hline(0, 15, 15, 'g'); p.hline(0, 15, 14, 'h'); }
+  if (mask & 8) { p.vline(0, 0, 15, 'g'); p.vline(1, 0, 15, 'G'); }
+  if (mask & 2) { p.vline(15, 0, 15, 'g'); p.vline(14, 0, 15, 'G'); }
+  return p;
+}
+
+function pipeTile(vertical) {
+  const p = new Pix(16, 16);
+  p.hline(0, 15, 5, 'g'); p.hline(0, 15, 6, 'h'); p.hline(0, 15, 7, 'G'); p.hline(0, 15, 8, 'G'); p.hline(0, 15, 9, 'g'); p.hline(0, 15, 10, 'k');
+  p.rect(12, 4, 2, 8, 'G'); p.vline(12, 4, 11, 'h');
+  return vertical ? transpose(p) : p;
+}
+
+function transpose(p) {
+  const q = new Pix(p.h, p.w);
+  for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) q.set(y, x, p.get(x, y));
+  return q;
+}
+
+function lampTile(frame) {
+  const p = new Pix(16, 16);
+  p.rect(4, 0, 8, 2, 'G'); p.rect(5, 2, 6, 2, 'g');
+  p.rect(6, 4, 4, 2, frame ? 'Y' : 'y');
+  p.outline('k');
+  if (frame) { p.set(5, 7, 'y'); p.set(10, 7, 'y'); p.set(7, 8, 'y'); }
+  return p;
+}
+
+function signTile() {
+  const p = new Pix(16, 16);
+  for (let y = 3; y <= 13; y++) {
+    const half = ((y - 3) / 10) * 6;
+    for (let x = Math.round(7.5 - half); x <= Math.round(7.5 + half); x++) p.set(x, y, 'y');
+  }
+  p.vline(7, 6, 10, 'k'); p.vline(8, 6, 10, 'k'); p.set(7, 12, 'k'); p.set(8, 12, 'k');
+  return p.outline('k');
+}
+
+function ventTile() {
+  const p = new Pix(16, 16).rect(2, 3, 12, 10, 'G');
+  for (let y = 5; y <= 11; y += 2) p.hline(3, 12, y, 'k');
+  p.hline(2, 13, 3, 'h');
+  return p.outline('k');
+}
+
+function backWallPattern() {
+  const p = new Pix(32, 32).rect(0, 0, 32, 32, 'K');
+  for (const o of [0, 16]) { p.hline(0, 31, o, 's'); p.vline(o, 0, 31, 's'); }
+  p.hline(1, 15, 1, 'g'); p.vline(1, 1, 15, 'g');
+  p.rect(20, 20, 8, 1, 's'); p.rect(20, 23, 8, 1, 's'); p.rect(20, 26, 8, 1, 's');
+  for (const [x, y] of [[3, 3], [13, 3], [3, 13], [13, 13], [19, 19], [29, 29]]) p.set(x, y, 'g');
+  return p;
+}
+
+function doorFrame(open) {
+  const p = new Pix(16, 32).rect(0, 0, 16, 32, 'g');
+  p.vline(0, 0, 31, 'h'); p.hline(0, 15, 0, 'h'); p.vline(15, 0, 31, 'k');
+  p.rect(2, 4, 12, 28, 's');
+  p.rect(6, 1, 4, 2, open === 3 ? 'N' : 'R');
+  const w = 6 - open * 2;
+  if (w > 0) {
+    for (const [x0, edge] of [[2, 2 + w - 1], [14 - w, 14 - w]]) {
+      p.rect(x0, 4, w, 28, 'G');
+      for (let y = 8; y < 32; y += 6) p.hline(x0, x0 + w - 1, y, 'h');
+      for (let y = 4; y < 32; y++) p.set(edge, y, ((y >> 1) & 1) ? 'y' : 'k');
+    }
+  } else {
+    p.rect(3, 24, 10, 8, 'n'); p.rect(4, 28, 8, 4, 'N');
+  }
+  return p;
+}
+
+function platformFrame(frame) {
+  const p = new Pix(32, 8).rect(0, 0, 32, 6, 'G');
+  p.hline(0, 31, 0, 'h');
+  for (let y = 2; y <= 3; y++) for (let x = 1; x < 31; x++) p.set(x, y, (((x + y) >> 2) & 1) ? 'y' : 'k');
+  p.hline(0, 31, 5, 'k'); p.vline(0, 0, 5, 'k'); p.vline(31, 0, 5, 'k');
+  for (const x of [4, 26]) { p.rect(x, 6, 2, 1, frame ? 'C' : 'c'); if (frame) p.set(x, 7, 'c'); }
+  return p;
+}
+
+function explosionFrame(f) {
+  const p = new Pix(16, 16), r = rng(99 + f);
+  const rad = 3 + f * 1.4;
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const d = Math.hypot(x - 7.5, y - 7.5) / rad;
+    if (d > 1) continue;
+    if (f >= 3 && r() < (f - 2) * 0.33) continue;
+    let c = d < 0.35 ? (f < 2 ? 'W' : 'Y') : d < 0.6 ? 'y' : d < 0.85 ? 'O' : 'r';
+    if (f === 4) c = d < 0.5 ? 'G' : 'g';
+    p.set(x, y, c);
+  }
+  return p;
+}
+
+function starfield(n, colors, seed, big) {
+  const p = new Pix(128, 128), r = rng(seed);
+  for (let i = 0; i < n; i++) {
+    const x = (r() * 128) | 0, y = (r() * 128) | 0, c = colors[(r() * colors.length) | 0];
+    p.set(x, y, c);
+    if (big && r() < 0.25) { p.set(x - 1, y, 'g'); p.set(x + 1, y, 'g'); p.set(x, y - 1, 'g'); p.set(x, y + 1, 'g'); }
+  }
+  return p;
+}
+
+ART.buildProcedural = function () {
+  const S = ART.sheets;
+  const masks = [...Array(16).keys()];
+  S.t_metal = makeSheet(masks.map(metalTile));
+  S.t_rock = makeSheet([0, 1, 2, 3].map(v => masks.map(m => rockTile(m, v))));
+  S.t_window = makeSheet(masks.map(windowTile));
+  S.t_crate = makeSheet([crateTile()]);
+  S.t_girder = makeSheet([girderTile()]);
+  S.t_ladder = makeSheet([ladderTile()]);
+  S.t_spikes = makeSheet([spikesTile()]);
+  S.t_spikesDown = makeSheet([spikesTile().flipY()]);
+  S.t_acidTop = makeSheet([0, 1, 2, 3].map(f => acidTile(f, true)));
+  S.t_acid = makeSheet([0, 1, 2, 3].map(f => acidTile(f, false)));
+  S.t_emitter = makeSheet([emitterTile()]);
+  S.beamOn = makeSheet([beamTile(0, false), beamTile(1, false)]);
+  S.beamWarn = makeSheet([beamTile(0, true), beamTile(1, true)]);
+  S.t_pipe = makeSheet([pipeTile(false)]);
+  S.t_pipeV = makeSheet([pipeTile(true)]);
+  S.t_lamp = makeSheet([lampTile(0), lampTile(1)]);
+  S.t_sign = makeSheet([signTile()]);
+  S.t_vent = makeSheet([ventTile()]);
+  S.backwall = makeSheet([backWallPattern()]);
+  S.door = makeSheet([0, 1, 2, 3].map(doorFrame));
+  S.platform = makeSheet([platformFrame(0), platformFrame(1)]);
+  S.explosion = makeSheet([0, 1, 2, 3, 4].map(explosionFrame));
+  S.starsFar = makeSheet([starfield(70, ['g', 'G', 'G', 'b'], 11, false)]);
+  S.starsNear = makeSheet([starfield(26, ['W', 'h', 'C', 'Y'], 23, true)]);
+};
+
+// ---------- czcionka 5×7 z polskimi znakami ----------
+// Komórka 6×11: wiersze 0–1 na akcenty, 2–8 litera, 9 ogonek, 10 cień.
+const FONT_GLYPHS = {
+  ' ': '..... ..... ..... ..... ..... ..... .....',
+  A: '.###. #...# #...# ##### #...# #...# #...#', B: '####. #...# #...# ####. #...# #...# ####.',
+  C: '.###. #...# #.... #.... #.... #...# .###.', D: '####. #...# #...# #...# #...# #...# ####.',
+  E: '##### #.... #.... ####. #.... #.... #####', F: '##### #.... #.... ####. #.... #.... #....',
+  G: '.###. #...# #.... #.### #...# #...# .###.', H: '#...# #...# #...# ##### #...# #...# #...#',
+  I: '.###. ..#.. ..#.. ..#.. ..#.. ..#.. .###.', J: '..### ...#. ...#. ...#. ...#. #..#. .##..',
+  K: '#...# #..#. #.#.. ##... #.#.. #..#. #...#', L: '#.... #.... #.... #.... #.... #.... #####',
+  M: '#...# ##.## #.#.# #.#.# #...# #...# #...#', N: '#...# #...# ##..# #.#.# #..## #...# #...#',
+  O: '.###. #...# #...# #...# #...# #...# .###.', P: '####. #...# #...# ####. #.... #.... #....',
+  Q: '.###. #...# #...# #...# #.#.# #..#. .##.#', R: '####. #...# #...# ####. #.#.. #..#. #...#',
+  S: '.###. #...# #.... .###. ....# #...# .###.', T: '##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#..',
+  U: '#...# #...# #...# #...# #...# #...# .###.', V: '#...# #...# #...# #...# #...# .#.#. ..#..',
+  W: '#...# #...# #...# #.#.# #.#.# #.#.# .#.#.', X: '#...# #...# .#.#. ..#.. .#.#. #...# #...#',
+  Y: '#...# #...# .#.#. ..#.. ..#.. ..#.. ..#..', Z: '##### ....# ...#. ..#.. .#... #.... #####',
+  'Ł': '.#... .#... .#.#. .##.. ##... .#... .####',
+  0: '.###. #...# #..## #.#.# ##..# #...# .###.', 1: '..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.',
+  2: '.###. #...# ....# ...#. ..#.. .#... #####', 3: '##### ...#. ..#.. ...#. ....# #...# .###.',
+  4: '...#. ..##. .#.#. #..#. ##### ...#. ...#.', 5: '##### #.... ####. ....# ....# #...# .###.',
+  6: '..##. .#... #.... ####. #...# #...# .###.', 7: '##### ....# ...#. ..#.. .#... .#... .#...',
+  8: '.###. #...# #...# .###. #...# #...# .###.', 9: '.###. #...# #...# .#### ....# ...#. .##..',
+  '.': '..... ..... ..... ..... ..... .##.. .##..', ',': '..... ..... ..... ..... .##.. ..#.. .#...',
+  ':': '..... .##.. .##.. ..... .##.. .##.. .....', ';': '..... .##.. .##.. ..... .##.. ..#.. .#...',
+  '!': '..#.. ..#.. ..#.. ..#.. ..#.. ..... ..#..', '?': '.###. #...# ....# ...#. ..#.. ..... ..#..',
+  '-': '..... ..... ..... .###. ..... ..... .....', '–': '..... ..... ..... ##### ..... ..... .....',
+  '+': '..... ..#.. ..#.. ##### ..#.. ..#.. .....',
+  '/': '....# ....# ...#. ..#.. .#... #.... #....', "'": '..#.. ..#.. .#... ..... ..... ..... .....',
+  '"': '.#.#. .#.#. ..... ..... ..... ..... .....', '(': '...#. ..#.. .#... .#... .#... ..#.. ...#.',
+  ')': '.#... ..#.. ...#. ...#. ...#. ..#.. .#...', '%': '##..# ##..# ...#. ..#.. .#... #..## #..##',
+  '*': '..... ..#.. #.#.# .###. #.#.# ..#.. .....', '=': '..... ..... ##### ..... ##### ..... .....',
+  '<': '...#. ..#.. .#... #.... .#... ..#.. ...#.', '>': '.#... ..#.. ...#. ....# ...#. ..#.. .#...',
+  '_': '..... ..... ..... ..... ..... ..... #####', '×': '..... ..... #...# .#.#. ..#.. .#.#. #...#',
+  '←': '..... ..#.. .#... ##### .#... ..#.. .....', '→': '..... ..#.. ...#. ##### ...#. ..#.. .....',
+  '↑': '..#.. .###. #.#.# ..#.. ..#.. ..#.. .....', '↓': '..... ..#.. ..#.. ..#.. #.#.# .###. ..#..',
+  '#': '.#.#. .#.#. ##### .#.#. ##### .#.#. .#.#.', '·': '..... ..... ..... ..#.. ..... ..... .....',
+};
+// litery z akcentem: [podstawa, akcent]; akcent: ' = kreska, . = kropka, , = ogonek
+const FONT_ACCENTED = { 'Ą': ['A', ','], 'Ć': ['C', "'"], 'Ę': ['E', ','], 'Ń': ['N', "'"], 'Ó': ['O', "'"], 'Ś': ['S', "'"], 'Ź': ['Z', "'"], 'Ż': ['Z', '.'] };
+const FONT_CHARS = Object.keys(FONT_GLYPHS).concat(Object.keys(FONT_ACCENTED));
+const FONT_INDEX = new Map(FONT_CHARS.map((c, i) => [c, i]));
+const FONT_CELL_W = 6, FONT_CELL_H = 11;
+
+function glyphPix(ch, color) {
+  const p = new Pix(FONT_CELL_W, FONT_CELL_H);
+  const acc = FONT_ACCENTED[ch];
+  const rows = FONT_GLYPHS[acc ? acc[0] : ch].split(' ');
+  rows.forEach((row, y) => { for (let x = 0; x < 5; x++) if (row[x] === '#') p.set(x, y + 2, color); });
+  if (acc) {
+    if (acc[1] === "'") { p.set(3, 0, color); p.set(2, 1, color); }
+    if (acc[1] === '.') p.set(2, 0, color);
+    if (acc[1] === ',') { p.set(4, 9, color); p.set(3, 9, color); }
+  }
+  // cień o 1 piksel w prawo i w dół
+  const out = new Pix(FONT_CELL_W, FONT_CELL_H);
+  for (let y = 0; y < FONT_CELL_H; y++) for (let x = 0; x < FONT_CELL_W; x++) if (p.get(x - 1, y - 1) && !p.get(x, y)) out.set(x, y, 'k');
+  return out.blit(p);
+}
+
+const FONT_COLORS = { white: 'W', yellow: 'y', cyan: 'C', red: 'R', gray: 'h', green: 'N', orange: 'O', dim: 'G' };
+
+ART.buildFont = function () {
+  for (const [name, col] of Object.entries(FONT_COLORS)) {
+    ART.sheets['font_' + name] = makeSheet(FONT_CHARS.map(ch => glyphPix(ch, col)));
+  }
+};
+
+// Logo: litery czcionki powiększone 4×, z gradientem, podwójnym obrysem i cieniem.
+ART.buildLogo = function (text) {
+  const Z = 4, pad = 4;
+  const w = text.length * FONT_CELL_W * Z + pad * 2, h = 10 * Z + pad * 2;
+  const shape = new Pix(w, h);
+  const grad = ['Y', 'Y', 'y', 'y', 'y', 'O', 'O', 'O', 'o', 'o'];
+  [...text].forEach((ch, i) => {
+    const g = glyphPix(ch, 'W');
+    for (let y = 0; y < 10; y++) for (let x = 0; x < 5; x++) {
+      if (g.get(x, y) !== 'W') continue;
+      const c = grad[y];
+      for (let dy = 0; dy < Z; dy++) for (let dx = 0; dx < Z; dx++) {
+        const px = pad + (i * FONT_CELL_W + x) * Z + dx, py = pad + y * Z + dy;
+        shape.set(px, py, dy === 0 && y > 0 && g.get(x, y - 1) !== 'W' ? 'W' : c);
+      }
+    }
+  });
+  shape.outline('k').outline('K');
+  const out = new Pix(w + 3, h + 3);
+  const shadow = new Pix(w, h); shadow.d = shape.d.map(c => (c ? 'p' : null));
+  out.blit(shadow, 3, 3).blit(shape, 0, 0);
+  ART.sheets.logo = makeSheet([out]);
+};
+
+ART.buildAll = function () {
+  ART.sheets = {};
+  ART.buildSprites();
+  ART.buildProcedural();
+  ART.buildFont();
+  ART.buildLogo('ŚRUBKA');
+  return ART.sheets;
+};
+</script>
+<script>/* js/levels.js */
+'use strict';
+/* Śrubka – poziomy. Mapy to zwykłe napisy: można je edytować w dowolnym edytorze.
+   Jeden znak = jedno pole 16×16 px. Wiersze nie muszą mieć równej długości (dopełniamy kropkami).
+   hint to podpowiedź na ekranie wstępu (najwyżej 36 znaków w wierszu; \n łamie wiersz).
+
+   Otoczenie                               Obiekty
+   .  puste (tylna ściana)                 @  start gracza
+   ,  otwarta przestrzeń (gwiazdy)         E  wyjście (drzwi zajmują to pole i pole nad nim)
+   #  ściana metalowa                      k  karta dostępu – otwiera wyjście
+   %  skała                                o  nakrętka 50   *  kryształ 100
+   X  skrzynia                             $  chip 250      &  zębatka 500
+   =  pomost (przeskakuje się go od dołu)   G  blaster       J  plecak odrzutowy
+   H  drabina                              F  paliwo (odnawia się)   L  dodatkowe życie
+   ^  kolce   v  kolce na suficie          C  punkt kontrolny
+   ~  kwas                                 c  pełzak   d  dron   t  działko
+   !  emiter lasera (promień w dół)        h  platforma pozioma (2 pola)
+   w  okno   -  rura   i  rura pionowa     u  platforma pionowa (2 pola)
+   l  lampa  s  znak   n  kratka           :  niewidoczny znacznik zawracania platform i wrogów */
+
+const LEVELS = [
+  {
+    name: 'ŚLUZA WEJŚCIOWA',
+    hint: 'ZDOBĄDŹ KARTĘ DOSTĘPU\nI DOJDŹ DO WYJŚCIA.',
+    map: [
+      '############################################################',
+      '#.....l...........l...........l...........l...........l....#',
+      '#.......-------------......................................#',
+      '#.wwww................wwwwww...............................#',
+      '#.wwww................wwwwww...........*.*.k.$.............#',
+      '#.wwww................................#########............#',
+      '#...................................*.#########............#',
+      '#..............*..s................===.....................#',
+      '#...........*....................*.........................#',
+      '#.............####..##..........===........................#',
+      '#..@..ooo..#######^^##.....c...:........o.o.o...........E..#',
+      '############################################################',
+    ],
+  },
+  {
+    name: 'MAGAZYN',
+    hint: 'BLASTER STRZELA KLAWISZEM X.\nDRABINA: ↑ ↓.',
+    map: [
+      '######################################################################',
+      '#.........l..............l..............l..............l.............#',
+      '#....n........................n..------------------..................#',
+      '#................................................................*k*.#',
+      '#..........................................................###H#######',
+      '#.............................................................H......#',
+      '#...........G...o.o.............c.....$.......................H......#',
+      '########H################################.....................H......#',
+      '#.......H.........................................*.*.........H......#',
+      '#.......H.........................................===.........H......#',
+      '#.......H.....................................................H......#',
+      '#.......H........*............................===.............H......#',
+      '#.......H........X............................................H......#',
+      '#.......H......*XX..........................X.................H......#',
+      '#..@.oo.H......XXX..........c...o.o.o.......X.......d.......:.H...E..#',
+      '######################################################################',
+    ],
+  },
+  {
+    name: 'HANGAR',
+    hint: 'PLECAK ODRZUTOWY: PRZYTRZYMAJ C.',
+    map: [
+      '################################################################################',
+      '#.........l...................l...................l...................l........#',
+      '#.............wwwwwwwwwwww..................wwwwwwwwwwww.......................#',
+      '#.............wwwwwwwwwwww..................wwwwwwwwwwww.......................#',
+      '#.............wwwwwwwwwwww.......*.$k$.*:...wwwwwwwwwwww.......................#',
+      '#................................#######.......................................#',
+      '#..............................................................................#',
+      '#..............................................................................#',
+      '#.......................................u......................................#',
+      '#.........................................:.....d......:.......................#',
+      '#..............:......d........:...............................................#',
+      '#..............................................................................#',
+      '#...................*...*..........F....:.....*...*............................#',
+      '#..............:h...............######.......h.........:..........c.........E..#',
+      '#..@..G..J.oo...................######.................#########################',
+      '###############~~~~~~~~~~~~~~~~~######~~~~~~~~~~~~~~~~~#########################',
+      '###############~~~~~~~~~~~~~~~~~######~~~~~~~~~~~~~~~~~#########################',
+      '################################################################################',
+    ],
+  },
+  {
+    name: 'REAKTOR',
+    hint: 'LASERY GASNĄ NA CHWILĘ.\nOBSERWUJ RYTM.',
+    map: [
+      '##########!#########!#########',
+      '#....l...................l...#',
+      '#...........wwwwww...........#',
+      '#...........wwwwww...........#',
+      '#...........wwwwww...........#',
+      '#............................#',
+      '#............................#',
+      '#............................#',
+      '#............*.&.............#',
+      '#............====............#',
+      '#.E...oo.........c.......C...#',
+      '########################!###H#',
+      '#...........................H#',
+      '#...........................H#',
+      '#......:......d......:......H#',
+      '#...........................H#',
+      '#..........*....*...........H#',
+      '#.........===..===..........H#',
+      '#...C.....................k.H#',
+      '##H#####~~~~~~~~~~~~~#########',
+      '#.H.....#############........#',
+      '#.H..........................#',
+      '#.H...........*..............#',
+      '#.H..........................#',
+      '#.H..........................#',
+      '#.H...........X.....X........#',
+      '#.H..t...oo...X.....X...C....#',
+      '########!###!###!#########H###',
+      '#.........................H..#',
+      '#.........................H..#',
+      '#.........................H..#',
+      '#.........................H..#',
+      '#.........................H..#',
+      '#.........................H..#',
+      '#.@.G.....o...o...o...*...H..#',
+      '##############################',
+    ],
+  },
+  {
+    name: 'KANAŁY CHŁODZENIA',
+    hint: 'UWAŻAJ NA KOLCE. PALIWO SIĘ ODNAWIA.',
+    map: [
+      '%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%',
+      '%..............%%%%%%%%%%%%%%%%%%%%%.......................%',
+      '%..............%%%%%%%%%%%%%%%%%%%%%.......................%',
+      '%..............%%%%%%%%%%%%%%%%%%%%%.......................%',
+      '%.@..J..G..:...%%%%%%%%%%%%%%%%%%%%%.......................%',
+      '%%%%%%%%%%%u...%%%%%%%%%%%%%%%%%%%%%.........**.k..c.$.....%',
+      '%%%%%%%%%%%....%%%%%%%%%%%%%%%%%%%%%......%%%%%%%%%%%%.....%',
+      '%..............%%%%%%%%%%%%%%%%%%%%%...F....%%%%%%%%%%.....%',
+      '%..............%%%%%%%%%%%%%%%%%%%%%..%%....%%%%%%%%%%..*..%',
+      '%..............%%%%%%%%%%%%%%%%%%%%%....d...%%%%%%%%%%.....%',
+      '%..............%%%%%%%%%%%%%%%%%%%%%......%%%%%%%%%%%%.....%',
+      '%..............%%%%%%%%%%%%%%%%%%%%%...F....%%%%%%%%%%.....%',
+      '%.L...................................%%....%%%%%%%%%%.....%',
+      '%%%%..............*......*.......*..........%%%%%%%%%%.....%',
+      '%.........................................%%%%%%%%%%%%.....%',
+      '%...............oo..^^^..c..^^^.............%%%%%%%%%%.....%',
+      '%^^^^^^^^^^%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%...E.%',
+      '%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%',
+    ],
+  },
+  {
+    name: 'MOSTEK KAPITAŃSKI',
+    hint: 'OSTATNI POZIOM. POWODZENIA!',
+    map: [
+      '########################################!###!###################',
+      '#.......l...............l...............................l......#',
+      '#...........wwwwww............wwwwwwww.........................#',
+      '#...........wwwwww............wwwwwwww.........................#',
+      '#....................**.....&k.................................#',
+      '#...................####...####................................#',
+      '#...C.....X...t.....####^^^####...o.o.o.........^^^.....t....E.#',
+      '##H#######################################!####!####!###########',
+      '#.H............................................................#',
+      '#.H.......................:....d....:..........................#',
+      '#.H............................................................#',
+      '#.H..........................*....*............................#',
+      '#.H..........................==..==............................#',
+      '#.H..C..oo........c........^^^^^^^^^........$....$........C....#',
+      '#############################################################H##',
+      '#............................................................H.#',
+      '#......................:.......d.........:...................H.#',
+      '#............................................................H.#',
+      '#...........................*...*...*........................H.#',
+      '#.......................:h..............:....................H.#',
+      '#.@.G...........X...t.......................oo..c...oo.......H.#',
+      '##########~~~###########~~~~~~~~~~~~~~~~########################',
+      '################################################################',
+    ],
+  },
+];
+</script>
+<script>/* js/level.js */
+'use strict';
+/* Śrubka – mapa poziomu.
+   Poziom to tablica napisów, jeden znak = jedno pole 16×16 px (legenda w levels.js).
+   Znaki obiektów (gracz, wrogowie, znajdźki…) są wyjmowane z siatki do listy spawns,
+   a ich pole staje się puste. */
+
+const TILE_INFO = {
+  '#': { solid: true, sheet: 't_metal', auto: 'solid' },
+  '%': { solid: true, sheet: 't_rock', auto: 'solid', variants: 4 },
+  'X': { solid: true, sheet: 't_crate' },
+  '!': { solid: true, sheet: 't_emitter' },
+  '=': { oneWay: true, sheet: 't_girder' },
+  'H': { ladder: true, sheet: 't_ladder' },
+  '^': { sheet: 't_spikes', hazard: [2, 7, 12, 9] },
+  'v': { sheet: 't_spikesDown', hazard: [2, 0, 12, 9] },
+  '~': { sheet: 't_acid', hazard: [0, 6, 16, 10], liquid: true },
+  'w': { sheet: 't_window', auto: 'window', space: true },
+  '-': { sheet: 't_pipe' },
+  'i': { sheet: 't_pipeV' },
+  'l': { sheet: 't_lamp', anim: 2 },
+  's': { sheet: 't_sign' },
+  'n': { sheet: 't_vent' },
+  ',': { space: true },        // otwarta przestrzeń: brak tylnej ściany, widać gwiazdy
+  ':': {},                     // niewidzialny znacznik: zawraca platformy, drony i pełzaki
+  '.': {},
+};
+
+const SPAWN_CHARS = new Set(['@', 'E', 'k', 'o', '*', '$', '&', 'G', 'J', 'F', 'L', 'C', 'c', 'd', 't', 'h', 'u']);
+
+class Level {
+  constructor(def, index) {
+    this.index = index;
+    this.name = def.name;
+    this.hint = def.hint || '';
+    const rows = def.map;
+    this.h = rows.length;
+    this.w = Math.max(...rows.map(r => r.length));
+    this.grid = rows.map(r => r.padEnd(this.w, '.').split(''));
+    this.spawns = [];
+    for (let ty = 0; ty < this.h; ty++) for (let tx = 0; tx < this.w; tx++) {
+      const ch = this.grid[ty][tx];
+      if (SPAWN_CHARS.has(ch)) { this.spawns.push({ ch, tx, ty }); this.grid[ty][tx] = '.'; }
+      else if (!(ch in TILE_INFO)) throw new Error(`poziom ${index + 1}: nieznany znak '${ch}' w (${tx},${ty})`);
+    }
+    const starts = this.spawns.filter(s => s.ch === '@');
+    if (starts.length !== 1) throw new Error(`poziom ${index + 1}: musi być dokładnie jeden start '@'`);
+    this.start = starts[0];
+    this.pw = this.w * CFG.TILE;
+    this.ph = this.h * CFG.TILE;
+  }
+
+  // Poza mapą: z lewej, z prawej i od góry – ściana; od dołu – pustka (spadnięcie = śmierć).
+  at(tx, ty) {
+    if (tx < 0 || tx >= this.w || ty < 0) return '#';
+    if (ty >= this.h) return '.';
+    return this.grid[ty][tx];
+  }
+  info(tx, ty) { return TILE_INFO[this.at(tx, ty)]; }
+  solid(tx, ty) { return !!TILE_INFO[this.at(tx, ty)].solid; }
+  ladder(tx, ty) { return this.at(tx, ty) === 'H'; }
+  marker(tx, ty) { return this.at(tx, ty) === ':'; }
+  // Pomost albo szczebel na samej górze drabiny: można na nim stanąć, można przez niego przeskoczyć od dołu.
+  oneWay(tx, ty) {
+    const c = this.at(tx, ty);
+    return c === '=' || (c === 'H' && this.at(tx, ty - 1) !== 'H' && !this.solid(tx, ty - 1));
+  }
+  // Czy prostokąt (x,y,w,h) dotyka strefy zagrożenia któregoś kafelka (kolce, kwas).
+  hazardAt(b) {
+    const T = CFG.TILE;
+    const x0 = Math.floor(b.x / T), x1 = Math.floor((b.x + b.w - 0.01) / T);
+    const y0 = Math.floor(b.y / T), y1 = Math.floor((b.y + b.h - 0.01) / T);
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+      const hz = TILE_INFO[this.at(tx, ty)].hazard;
+      if (!hz) continue;
+      let [hx, hy, hw, hh] = hz;
+      if (this.at(tx, ty) === '~' && this.at(tx, ty - 1) === '~') { hy = 0; hh = 16; }   // kwas pod powierzchnią
+      const ax = tx * T + hx, ay = ty * T + hy;
+      if (b.x < ax + hw && b.x + b.w > ax && b.y < ay + hh && b.y + b.h > ay) return this.at(tx, ty);
+    }
+    return null;
+  }
+
+  // ---- wygląd: które kafelki narysować i w jakim wariancie ----
+  // maska odsłoniętych boków: 1 góra, 2 prawo, 4 dół, 8 lewo
+  autoMask(tx, ty, kind) {
+    const closed = kind === 'solid'
+      ? (x, y) => this.solid(x, y)
+      : (x, y) => this.at(x, y) === 'w';
+    let m = 0;
+    if (!closed(tx, ty - 1)) m |= 1;
+    if (!closed(tx + 1, ty)) m |= 2;
+    if (!closed(tx, ty + 1) && ty + 1 < this.h) m |= 4;
+    if (!closed(tx - 1, ty)) m |= 8;
+    return m;
+  }
+
+  // Lista kafelków do narysowania: {tx, ty, sheet, f (klatka), v (wariant), anim}
+  visualTiles() {
+    const out = [];
+    for (let ty = 0; ty < this.h; ty++) for (let tx = 0; tx < this.w; tx++) {
+      const ch = this.grid[ty][tx];
+      const inf = TILE_INFO[ch];
+      if (!inf.sheet) continue;
+      const t = { tx, ty, sheet: inf.sheet, f: 0, v: 0, anim: inf.anim || 0 };
+      if (inf.auto) t.f = this.autoMask(tx, ty, inf.auto);
+      if (inf.variants) t.v = ((tx * 7 + ty * 13) ^ (tx >> 1)) % inf.variants;
+      if (ch === '~') { t.anim = 4; if (this.at(tx, ty - 1) !== '~') t.sheet = 't_acidTop'; }
+      out.push(t);
+    }
+    return out;
+  }
+
+  // Poziome odcinki tylnej ściany: wszystkie pola oprócz ',' i okien. Jeden <div> na odcinek.
+  backWallRuns() {
+    const runs = [];
+    for (let ty = 0; ty < this.h; ty++) {
+      let start = -1;
+      for (let tx = 0; tx <= this.w; tx++) {
+        const open = tx === this.w || TILE_INFO[this.grid[ty][tx]].space;
+        if (!open && start < 0) start = tx;
+        if (open && start >= 0) { runs.push({ tx: start, ty, len: tx - start }); start = -1; }
+      }
+    }
+    return runs;
+  }
+}
+</script>
+<script>/* js/physics.js */
+'use strict';
+/* Śrubka – kolizje prostokątów z siatką kafelków.
+   Ruch rozbijamy na dwie osie: najpierw X, potem Y. Po każdym kroku sprawdzamy tylko kafelki,
+   na które wszedł przód prostokąta, i dosuwamy go do krawędzi kafelka.
+   W jednym kroku nic nie przesuwa się o więcej niż 16 px, więc nie ma „przenikania” przez ściany. */
+
+const EPS = 0.001;
+
+const Phys = {
+  // Zwraca 1/-1, gdy prostokąt uderzył w ścianę po prawej/lewej, inaczej 0.
+  moveX(level, b, dx) {
+    if (dx === 0) return 0;
+    const T = CFG.TILE;
+    b.x += dx;
+    const y0 = Math.floor(b.y / T), y1 = Math.floor((b.y + b.h - EPS) / T);
+    if (dx > 0) {
+      const tx = Math.floor((b.x + b.w - EPS) / T);
+      for (let ty = y0; ty <= y1; ty++) if (level.solid(tx, ty)) { b.x = tx * T - b.w; return 1; }
+    } else {
+      const tx = Math.floor(b.x / T);
+      for (let ty = y0; ty <= y1; ty++) if (level.solid(tx, ty)) { b.x = (tx + 1) * T; return -1; }
+    }
+    return 0;
+  },
+
+  // Zwraca 1 przy lądowaniu (podłoga), -1 przy uderzeniu głową, inaczej 0.
+  // oneWay = czy pomosty i szczyty drabin zatrzymują spadanie.
+  moveY(level, b, dy, oneWay) {
+    if (dy === 0) return 0;
+    const T = CFG.TILE;
+    const prevBottom = b.y + b.h;
+    b.y += dy;
+    const x0 = Math.floor(b.x / T), x1 = Math.floor((b.x + b.w - EPS) / T);
+    if (dy > 0) {
+      const ty = Math.floor((b.y + b.h - EPS) / T);
+      for (let tx = x0; tx <= x1; tx++) {
+        if (level.solid(tx, ty) || (oneWay && level.oneWay(tx, ty) && prevBottom <= ty * T + EPS)) {
+          b.y = ty * T - b.h;
+          return 1;
+        }
+      }
+    } else {
+      const ty = Math.floor(b.y / T);
+      for (let tx = x0; tx <= x1; tx++) if (level.solid(tx, ty)) { b.y = (ty + 1) * T; return -1; }
+    }
+    return 0;
+  },
+
+  overlap(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  },
+
+  // Czy któryś kafelek tuż pod stopami jest pomostem (do zeskoku w dół: ↓ + skok).
+  onOneWay(level, b) {
+    const T = CFG.TILE;
+    const ty = Math.floor((b.y + b.h + 0.5) / T);
+    const x0 = Math.floor(b.x / T), x1 = Math.floor((b.x + b.w - EPS) / T);
+    let any = false;
+    for (let tx = x0; tx <= x1; tx++) {
+      if (level.solid(tx, ty)) return false;
+      if (level.oneWay(tx, ty)) any = true;
+    }
+    return any;
+  },
+};
+
+function approach(v, target, delta) {
+  return v < target ? Math.min(v + delta, target) : Math.max(v - delta, target);
+}
+</script>
+<script>/* js/entities.js */
+'use strict';
+/* Śrubka – obiekty gry. Tylko logika: żadnego DOM-u.
+   Każdy obiekt ma prostokąt kolizji (x, y, w, h) i opis wyglądu, który czyta render.js:
+   sheet (nazwa arkusza), frame (klatka), flip (odbicie), ox/oy (przesunięcie sprite'a), visible.
+   prevX/prevY = położenie z poprzedniego kroku – render interpoluje między nimi. */
+
+class Entity {
+  constructor(x, y, w, h) {
+    this.x = this.prevX = x; this.y = this.prevY = y; this.w = w; this.h = h;
+    this.vx = 0; this.vy = 0;
+    this.dead = false; this.visible = true;
+    this.sheet = null; this.frame = 0; this.flip = false; this.ox = 0; this.oy = 0;
+    this.flash = 0; this.layer = 'ent';
+  }
+  save() { this.prevX = this.x; this.prevY = this.y; }
+  get cx() { return this.x + this.w / 2; }
+  get cy() { return this.y + this.h / 2; }
+}
+
+// ======================= gracz =======================
+class Player extends Entity {
+  constructor(x, y) {
+    super(x, y, CFG.P_W, CFG.P_H);
+    this.sheet = 'robot'; this.ox = CFG.P_SPR_X; this.oy = CFG.P_SPR_Y; this.layer = 'player';
+    this.hasGun = false; this.hasJet = false; this.fuel = 0; this.hasKey = false;
+    this.respawnAt(x, y);
+  }
+
+  respawnAt(x, y) {
+    this.x = this.prevX = x; this.y = this.prevY = y;
+    this.vx = this.vy = 0;
+    this.onGround = false; this.climbing = false; this.platform = null;
+    this.coyote = 0; this.jumpBuf = 0; this.jumping = false; this.dropT = 0;
+    this.facing = 1; this.shotCd = 0; this.invuln = CFG.INVULN;
+    this.anim = 0; this.blinkT = 2; this.thrusting = false;
+    this.dead = false; this.visible = true;
+  }
+
+  kill(w, reason) {
+    if (this.dead || (this.invuln > 0 && reason !== 'fall')) return;
+    w.playerDied();
+  }
+
+  update(dt, inp, w) {
+    const L = w.level, T = CFG.TILE;
+    this.save();
+    if (this.dead) return;
+    this.anim += dt;
+    if (this.invuln > 0) this.invuln -= dt;
+    if (this.shotCd > 0) this.shotCd -= dt;
+    if (this.dropT > 0) this.dropT -= dt;
+
+    // 1. ruchoma platforma niesie gracza, który na niej stoi
+    const pf = this.platform;
+    if (pf) {
+      Phys.moveX(L, this, pf.dx);
+      if (this.x + this.w > pf.x && this.x < pf.x + pf.w) Phys.moveY(L, this, pf.y - this.h - this.y, false);
+    }
+
+    const dir = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+    const col = Math.floor(this.cx / T);
+    const feetRow = Math.floor((this.y + this.h - 0.01) / T);
+    const onLadder = L.ladder(col, feetRow) || L.ladder(col, Math.floor(this.cy / T));
+    const ladderBelow = this.onGround && L.ladder(col, feetRow + 1);
+
+    // 2. wejście na drabinę: ↑ przy drabinie albo ↓ nad jej szczytem
+    if (!this.climbing && ((inp.up && onLadder) || (inp.down && ((onLadder && !this.onGround) || ladderBelow)))) {
+      this.climbing = true; this.platform = null; this.jumping = false; this.thrustOff(w);
+      this.x = col * T + (T - this.w) / 2;
+      this.vx = 0; this.vy = 0;
+    }
+    if (this.climbing) { this.climb(dt, inp, dir, w); return; }
+
+    // 3. ruch poziomy z przyspieszeniem i hamowaniem
+    if (dir) this.facing = dir;
+    let acc;
+    if (this.onGround) acc = dir && this.vx * dir >= 0 ? CFG.ACC_GROUND : CFG.DEC_GROUND;
+    else acc = dir ? CFG.ACC_AIR : CFG.DEC_AIR;
+    this.vx = approach(this.vx, dir * CFG.RUN_MAX, acc * dt);
+
+    // 4. skok: bufor wciśnięcia (wciśnięty chwilę przed lądowaniem też działa)
+    //    i „czas kojota” (można skoczyć chwilę po zejściu z krawędzi)
+    if (this.onGround) this.coyote = CFG.COYOTE; else this.coyote -= dt;
+    const pressed = inp.jumpPressed || (inp.upPressed && !onLadder);
+    this.jumpBuf = pressed ? CFG.JUMP_BUFFER : this.jumpBuf - dt;
+    if (this.jumpBuf > 0 && this.coyote > 0) {
+      this.jumpBuf = 0; this.coyote = 0;
+      if (inp.down && this.onGround && Phys.onOneWay(L, this)) {
+        this.dropT = CFG.DROP_THROUGH;                       // ↓ + skok = zeskok przez pomost
+      } else {
+        this.vy = -CFG.JUMP_V; this.jumping = true; w.sfx('jump');
+      }
+      this.onGround = false; this.platform = null;
+    }
+    // puszczenie klawisza w czasie wznoszenia skraca skok
+    if (this.jumping && (this.vy >= 0 || this.thrusting)) this.jumping = false;
+    if (this.jumping && !(inp.jump || inp.up)) { this.vy *= CFG.JUMP_CUT; this.jumping = false; }
+
+    // 5. plecak odrzutowy i grawitacja
+    const thrust = this.hasJet && inp.jet && this.fuel > 0;
+    if (thrust) {
+      this.vy = Math.max(this.vy - CFG.JET_ACC * dt, -CFG.JET_MAX_UP);
+      this.fuel = Math.max(0, this.fuel - dt);
+      this.platform = null;
+    }
+    if (thrust !== this.thrusting) { this.thrusting = thrust; w.sfx(thrust ? 'jetOn' : 'jetOff'); }
+    this.vy = Math.min(this.vy + CFG.GRAVITY * dt, CFG.MAX_FALL);
+
+    // 6. ruch z kolizjami: najpierw X, potem Y
+    if (Phys.moveX(L, this, this.vx * dt)) this.vx = 0;
+    const prevBottom = this.y + this.h;
+    const wasGround = this.onGround;
+    this.onGround = false; this.platform = null;
+    const hit = Phys.moveY(L, this, this.vy * dt, this.dropT <= 0);
+    if (hit === 1) {
+      if (!wasGround && this.vy > 150) w.sfx('land');
+      this.vy = 0; this.onGround = true;
+    } else if (hit === -1) {
+      this.vy = 0; this.jumping = false;
+    }
+    if (this.vy >= 0 && this.dropT <= 0) {
+      for (const p of w.platforms) {
+        if (this.x + this.w > p.x && this.x < p.x + p.w &&
+            prevBottom <= Math.max(p.y, p.prevY) + 0.5 && this.y + this.h >= p.y) {
+          this.y = p.y - this.h; this.vy = 0; this.onGround = true; this.platform = p;
+        }
+      }
+    }
+
+    // 7. strzał (przytrzymanie = seria co SHOT_COOLDOWN)
+    if (inp.fire && this.hasGun && this.shotCd <= 0 && w.shots.length < CFG.SHOT_MAX) {
+      this.shotCd = CFG.SHOT_COOLDOWN;
+      w.spawnShot(this);
+    }
+    this.pickFrame(dt);
+  }
+
+  climb(dt, inp, dir, w) {
+    const L = w.level, T = CFG.TILE;
+    if (inp.jumpPressed) {                                  // zeskok z drabiny skokiem
+      this.climbing = false; this.vy = -CFG.JUMP_V * 0.7; this.jumping = true; w.sfx('jump');
+      this.pickFrame(dt);
+      return;
+    }
+    this.vx = dir * 45;
+    this.vy = ((inp.down ? 1 : 0) - (inp.up ? 1 : 0)) * CFG.CLIMB_V;
+    if (dir) this.facing = dir;
+    Phys.moveX(L, this, this.vx * dt);
+    const hit = Phys.moveY(L, this, this.vy * dt, false);
+    const col = Math.floor(this.cx / T);
+    const fr = Math.floor((this.y + this.h - 0.01) / T);
+    if (hit === 1) {                                        // zszedł na podłogę
+      this.climbing = false; this.onGround = true; this.vy = 0;
+    } else if (this.vy < 0 && !L.ladder(col, fr) && L.ladder(col, fr + 1)) {
+      this.y = (fr + 1) * T - this.h;                       // wyszedł nad drabinę: staje na szczycie
+      this.climbing = false; this.onGround = true; this.vy = 0;
+    } else if (!L.ladder(col, fr) && !L.ladder(col, Math.floor(this.cy / T))) {
+      this.climbing = false;                                // zsunął się z drabiny
+    }
+    this.pickFrame(dt);
+  }
+
+  thrustOff(w) { if (this.thrusting) { this.thrusting = false; w.sfx('jetOff'); } }
+
+  pickFrame(dt) {
+    const F = ROBOT_FRAMES;
+    this.flip = this.facing < 0;
+    if (this.climbing) {
+      const moving = this.vx !== 0 || this.vy !== 0;
+      this.frame = moving && Math.floor(this.anim * 8) % 2 ? F.climb1 : F.climb0;
+      this.flip = false;
+    } else if (!this.onGround) {
+      this.frame = this.vy < 0 ? F.jump : F.fall;
+    } else if (Math.abs(this.vx) > 8) {
+      this.frame = Math.floor(this.anim * 10) % 2 ? F.run1 : F.run0;
+    } else {
+      this.blinkT -= dt;
+      if (this.blinkT < 0) {
+        this.frame = F.blink;
+        if (this.blinkT < -0.12) this.blinkT = 2 + Math.random() * 2;
+      } else {
+        this.frame = Math.floor(this.anim * 1.6) % 2 ? F.idle2 : F.idle;
+      }
+    }
+  }
+}
+
+// ======================= wrogowie =======================
+class Enemy extends Entity {
+  constructor(x, y, w, h, hp, score) {
+    super(x, y, w, h);
+    this.hp = hp; this.score = score; this.layer = 'enemy';
+  }
+  hit(w) {
+    this.hp--;
+    this.flash = 0.1;
+    if (this.hp <= 0) { this.dead = true; w.enemyKilled(this); } else w.sfx('hit');
+  }
+}
+
+// Pełzak: chodzi po podłodze, zawraca przy ścianie, krawędzi, zagrożeniu i znaczniku ':'.
+class Crawler extends Enemy {
+  constructor(tx, ty) {
+    super(tx * 16 + 2, ty * 16 + 8, 12, 8, 1, CFG.SCORE.crawler);
+    this.sheet = 'crawler'; this.ox = -2; this.oy = -7;
+    this.vx = -CFG.CRAWLER_V; this.anim = (tx % 5) * 0.1;
+  }
+  update(dt, w) {
+    const L = w.level, T = CFG.TILE;
+    this.save();
+    this.anim += dt;
+    if (this.flash > 0) this.flash -= dt;
+    this.vy = Math.min(this.vy + CFG.GRAVITY * dt, CFG.MAX_FALL);
+    const hit = Phys.moveY(L, this, this.vy * dt, true);
+    if (hit) this.vy = 0;
+    if (hit === 1) {
+      const ahead = this.vx > 0 ? this.x + this.w + 1 : this.x - 1;
+      const tx = Math.floor(ahead / T);
+      const ty = Math.floor((this.y + this.h - 1) / T);
+      const below = Math.floor((this.y + this.h + 1) / T);
+      const blocked = L.solid(tx, ty) || L.marker(tx, ty) || TILE_INFO[L.at(tx, ty)].hazard ||
+        !(L.solid(tx, below) || L.oneWay(tx, below));
+      if (blocked || Phys.moveX(L, this, this.vx * dt)) this.vx = -this.vx;
+    }
+    this.flip = this.vx < 0;
+    this.frame = Math.floor(this.anim * 6) % 2;
+  }
+}
+
+// Dron: lata poziomo z falowaniem, zawraca przy ścianie i znaczniku ':'.
+class Drone extends Enemy {
+  constructor(tx, ty) {
+    super(tx * 16 + 3, ty * 16 + 4, 10, 8, 2, CFG.SCORE.drone);
+    this.sheet = 'drone'; this.ox = -3; this.oy = -3;
+    this.baseY = this.y; this.row = ty;
+    this.vx = CFG.DRONE_V * (tx % 2 ? 1 : -1);
+    this.t = (tx * 0.37) % 6.28;
+  }
+  update(dt, w) {
+    const L = w.level, T = CFG.TILE;
+    this.save();
+    this.t += dt;
+    if (this.flash > 0) this.flash -= dt;
+    const nx = this.x + this.vx * dt;
+    const tx = Math.floor((this.vx > 0 ? nx + this.w : nx) / T);
+    if (L.solid(tx, this.row) || L.marker(tx, this.row)) this.vx = -this.vx; else this.x = nx;
+    this.y = this.baseY + Math.sin(this.t * 4.5) * CFG.DRONE_BOB;
+    this.frame = Math.floor(this.t * 12) % 2;
+  }
+}
+
+// Działko: stoi, obraca się do gracza i strzela, gdy widzi go na tej samej wysokości.
+class Turret extends Enemy {
+  constructor(tx, ty) {
+    super(tx * 16 + 2, ty * 16 + 7, 12, 9, 3, CFG.SCORE.turret);
+    this.sheet = 'turret'; this.ox = -2; this.oy = -7;
+    this.cd = 1 + (tx % 3) * 0.4; this.fireT = 0; this.facing = -1;
+  }
+  update(dt, w) {
+    this.save();
+    if (this.flash > 0) this.flash -= dt;
+    const pl = w.player;
+    if (!pl.dead) this.facing = pl.cx < this.cx ? -1 : 1;
+    this.flip = this.facing < 0;
+    this.cd -= dt; this.fireT -= dt;
+    const gy = this.y + 3;
+    if (this.cd <= 0 && !pl.dead && Math.abs(pl.cx - this.cx) < CFG.TURRET_RANGE &&
+        Math.abs(pl.cy - gy) < 20 && w.lineOfSight(this.cx, gy, pl.cx)) {
+      this.cd = CFG.TURRET_COOLDOWN; this.fireT = 0.15;
+      w.spawnEBullet(this.facing > 0 ? this.x + this.w : this.x - 4, this.y + 1, this.facing);
+    }
+    this.frame = this.fireT > 0 ? 1 : 0;
+  }
+}
+
+// ======================= pociski =======================
+class Shot extends Entity {
+  constructor(x, y, dir) {
+    super(x, y, 8, 3);
+    this.vx = dir * CFG.SHOT_V; this.dist = 0;
+    this.sheet = 'shot'; this.flip = dir < 0; this.layer = 'shot';
+  }
+  update(dt, w) {
+    const T = CFG.TILE;
+    this.save();
+    const dx = this.vx * dt;
+    this.x += dx; this.dist += Math.abs(dx);
+    this.frame = Math.floor(w.time * 20) % 2;
+    const fx = this.vx > 0 ? this.x + this.w : this.x;
+    if (w.level.solid(Math.floor(fx / T), Math.floor((this.y + 1) / T))) { this.dead = true; w.spark(fx, this.y + 1); return; }
+    if (this.dist > CFG.SHOT_RANGE) { this.dead = true; return; }
+    for (const e of w.enemies) {
+      if (!e.dead && Phys.overlap(this, e)) { this.dead = true; e.hit(w); return; }
+    }
+  }
+}
+
+class EBullet extends Entity {
+  constructor(x, y, dir) {
+    super(x, y, 4, 4);
+    this.vx = dir * CFG.EBULLET_V; this.life = 3;
+    this.sheet = 'ebullet'; this.layer = 'shot';
+  }
+  update(dt, w) {
+    const T = CFG.TILE;
+    this.save();
+    this.x += this.vx * dt;
+    this.life -= dt;
+    this.frame = Math.floor(w.time * 10) % 2;
+    if (this.life <= 0 || w.level.solid(Math.floor(this.cx / T), Math.floor(this.cy / T))) {
+      this.dead = true; w.spark(this.cx, this.cy); return;
+    }
+    if (!w.player.dead && Phys.overlap(this, w.player)) { this.dead = true; w.player.kill(w); }
+  }
+}
+
+// ======================= otoczenie =======================
+const ITEM_KINDS = { o: 'nut', '*': 'crystal', $: 'chip', '&': 'gear', k: 'key', G: 'blaster', J: 'jetpack', F: 'fuel', L: 'life' };
+const TREASURE = new Set(['nut', 'crystal', 'chip', 'gear']);
+
+class Item extends Entity {
+  constructor(kind, tx, ty) {
+    super(tx * 16 + 2, ty * 16 + 2, 12, 12);
+    this.kind = kind; this.sheet = 'i_' + kind; this.ox = -2; this.oy = -2;
+    this.layer = 'item'; this.anim = 2;                    // klatki z globalnego zegara animacji
+    this.baseY = this.y; this.bob = !TREASURE.has(kind); this.respawn = 0;
+  }
+}
+
+class Door extends Entity {
+  constructor(tx, ty) {
+    super(tx * 16, (ty - 1) * 16, 16, 32);
+    this.sheet = 'door'; this.layer = 'door'; this.state = 'closed'; this.t = 0;
+  }
+  open(w) { if (this.state === 'closed') { this.state = 'opening'; this.t = 0; w.sfx('door'); } }
+  update(dt) {
+    this.save();
+    if (this.state !== 'opening') return;
+    this.t += dt;
+    this.frame = Math.min(3, 1 + Math.floor(this.t / 0.15));
+    if (this.t > 0.45) { this.state = 'open'; this.frame = 3; }
+  }
+}
+
+class Checkpoint extends Entity {
+  constructor(tx, ty) {
+    super(tx * 16 + 4, ty * 16, 8, 16);
+    this.sheet = 'checkpoint'; this.ox = -4; this.layer = 'door'; this.active = false;
+  }
+  update(dt, w) { this.save(); this.frame = this.active ? 1 + (Math.floor(w.time * 4) % 2) : 0; }
+}
+
+// Laser: promień od emitera '!' w dół do pierwszej ściany; cyklicznie wł. / ostrzeżenie / wył.
+class Laser extends Entity {
+  constructor(tx, ty, level, phase) {
+    let len = 0;
+    while (ty + 1 + len < level.h && !level.solid(tx, ty + 1 + len)) len++;
+    super(tx * 16 + 5, (ty + 1) * 16, 6, len * 16);
+    this.len = len; this.phase = phase; this.state = 'off'; this.layer = 'beam';
+  }
+  update(dt, w) {
+    const P = CFG.LASER_PERIOD;
+    const t = (w.time + this.phase) % P;
+    const st = t < CFG.LASER_ON ? 'on' : t > P - CFG.LASER_WARN ? 'warn' : 'off';
+    if (st !== this.state) {
+      if (st === 'on' && Math.abs(w.player.cx - this.cx) < 160) w.sfx('laser');
+      this.state = st;
+    }
+  }
+}
+
+// Ruchoma platforma 32×8: jeździ w poziomie ('h') albo w pionie ('u'), zawraca przy ścianie lub ':'.
+class Platform extends Entity {
+  constructor(tx, ty, axis) {
+    super(tx * 16, ty * 16, 32, 8);
+    this.axis = axis; this.dir = axis === 'x' ? 1 : -1; this.dx = 0; this.dy = 0;
+    this.sheet = 'platform'; this.layer = 'platform';
+  }
+  update(dt, w) {
+    const L = w.level, T = CFG.TILE;
+    this.save();
+    const d = this.dir * CFG.PLATFORM_V * dt;
+    const blocked = (tx, ty) => L.solid(tx, ty) || L.marker(tx, ty);
+    let block = false;
+    if (this.axis === 'x') {
+      const nx = this.x + d;
+      const c = Math.floor((d > 0 ? nx + this.w - 0.01 : nx) / T);
+      for (let r = Math.floor(this.y / T); r <= Math.floor((this.y + this.h - 0.01) / T); r++) if (blocked(c, r)) block = true;
+      if (block) this.dir = -this.dir; else this.x = nx;
+    } else {
+      const ny = this.y + d;
+      const r = Math.floor((d > 0 ? ny + this.h - 0.01 : ny) / T);
+      for (let c = Math.floor(this.x / T); c <= Math.floor((this.x + this.w - 0.01) / T); c++) if (blocked(c, r)) block = true;
+      if (block) this.dir = -this.dir; else this.y = ny;
+    }
+    this.dx = this.x - this.prevX; this.dy = this.y - this.prevY;
+    this.frame = Math.floor(w.time * 8) % 2;
+  }
+}
+
+// ======================= efekty =======================
+class Explosion extends Entity {
+  constructor(cx, cy) { super(cx - 8, cy - 8, 16, 16); this.sheet = 'explosion'; this.layer = 'fx'; this.t = 0; }
+  update(dt) { this.save(); this.t += dt; this.frame = Math.floor(this.t * 14); if (this.frame > 4) this.dead = true; }
+}
+
+class Popup extends Entity {
+  constructor(cx, y, text, color) { super(cx, y, 0, 0); this.text = text; this.color = color || 'yellow'; this.layer = 'fx'; this.t = 0; }
+  update(dt) { this.save(); this.t += dt; this.y -= 18 * dt; if (this.t > 0.9) this.dead = true; }
+}
+
+class Particle extends Entity {
+  constructor(x, y, vx, vy, color) {
+    super(x, y, 2, 2);
+    this.vx = vx; this.vy = vy; this.color = color; this.layer = 'fx'; this.t = 0;
+    this.life = 0.6 + Math.random() * 0.6;
+  }
+  update(dt) {
+    this.save();
+    this.t += dt;
+    this.vy += CFG.GRAVITY * 0.6 * dt;
+    this.x += this.vx * dt; this.y += this.vy * dt;
+    if (this.t > this.life) this.dead = true;
+  }
+}
+</script>
+<script>/* js/world.js */
+'use strict';
+/* Śrubka – świat jednego poziomu: obiekty, krok symulacji, kamera.
+   Nie zna DOM-u ani dźwięku: wszystko, co ma usłyszeć albo zobaczyć reszta gry,
+   wrzuca do kolejki events ({type: 'sfx'|'score'|'life'|'key'|'died'|'exit', ...}). */
+
+class World {
+  constructor(levelIndex) {
+    this.level = new Level(LEVELS[levelIndex], levelIndex);
+    this.time = 0;
+    this.events = [];
+    this.enemies = []; this.items = []; this.platforms = []; this.lasers = []; this.checkpoints = [];
+    this.shots = []; this.ebullets = []; this.fx = [];
+    this.door = null;
+    this.totalTreasure = 0; this.treasure = 0;
+    this.deathT = 0; this.finished = false;
+
+    const L = this.level;
+    for (const s of L.spawns) {
+      const { ch, tx, ty } = s;
+      if (ITEM_KINDS[ch]) {
+        const it = new Item(ITEM_KINDS[ch], tx, ty);
+        if (TREASURE.has(it.kind)) this.totalTreasure++;
+        this.items.push(it);
+      } else if (ch === 'E') this.door = new Door(tx, ty);
+      else if (ch === 'C') this.checkpoints.push(new Checkpoint(tx, ty));
+      else if (ch === 'c') this.enemies.push(new Crawler(tx, ty));
+      else if (ch === 'd') this.enemies.push(new Drone(tx, ty));
+      else if (ch === 't') this.enemies.push(new Turret(tx, ty));
+      else if (ch === 'h') this.platforms.push(new Platform(tx, ty, 'x'));
+      else if (ch === 'u') this.platforms.push(new Platform(tx, ty, 'y'));
+    }
+    let n = 0;
+    for (let ty = 0; ty < L.h; ty++) for (let tx = 0; tx < L.w; tx++) {
+      if (L.at(tx, ty) === '!') this.lasers.push(new Laser(tx, ty, L, (n++ % 3) * 0.9));
+    }
+    const st = L.start;
+    this.respawnPoint = { x: st.tx * 16 + (16 - CFG.P_W) / 2, y: st.ty * 16 + 16 - CFG.P_H };
+    this.player = new Player(this.respawnPoint.x, this.respawnPoint.y);
+    this.player.invuln = 0;
+    this.cam = { x: 0, y: 0, tx: 0, ty: 0, prevX: 0, prevY: 0 };
+    this.snapCamera();
+  }
+
+  emit(type, data) { this.events.push(Object.assign({ type }, data)); }
+  sfx(name) { this.emit('sfx', { name }); }
+
+  update(dt, inp) {
+    this.time += dt;
+    for (const p of this.platforms) p.update(dt, this);
+    this.player.update(dt, inp, this);
+    for (const e of this.enemies) e.update(dt, this);
+    for (const l of this.lasers) l.update(dt, this);
+    for (const s of this.shots) s.update(dt, this);
+    for (const b of this.ebullets) b.update(dt, this);
+    if (this.door) this.door.update(dt, this);
+    for (const c of this.checkpoints) c.update(dt, this);
+    for (const f of this.fx) f.update(dt, this);
+    this.updateItems(dt);
+    this.checkPlayer();
+    this.enemies = this.enemies.filter(e => !e.dead);
+    this.shots = this.shots.filter(e => !e.dead);
+    this.ebullets = this.ebullets.filter(e => !e.dead);
+    this.fx = this.fx.filter(e => !e.dead);
+    this.items = this.items.filter(e => !e.dead);
+    this.updateCamera(dt);
+    if (this.player.dead && this.deathT > 0) {
+      this.deathT -= dt;
+      if (this.deathT <= 0) this.emit('died');
+    }
+  }
+
+  updateItems(dt) {
+    const pl = this.player;
+    for (const it of this.items) {
+      it.save();
+      if (!it.visible) {                                    // kanister paliwa odnawia się po chwili
+        if ((it.respawn -= dt) <= 0) it.visible = true;
+        continue;
+      }
+      if (it.bob) it.y = it.baseY + Math.round(Math.sin(this.time * 3 + it.x) * 1.5);
+      if (!pl.dead && Phys.overlap(pl, it)) this.pickup(it);
+    }
+  }
+
+  pickup(it) {
+    const pl = this.player;
+    switch (it.kind) {
+      case 'nut': case 'crystal': case 'chip': case 'gear':
+        this.treasure++;
+        this.addScore(CFG.SCORE[it.kind], it, it.kind === 'chip' || it.kind === 'gear');
+        this.sfx(it.kind);
+        break;
+      case 'key':
+        pl.hasKey = true;
+        this.addScore(CFG.SCORE.key, it, true);
+        this.sfx('key'); this.emit('key');
+        if (this.door) this.door.open(this);
+        break;
+      case 'blaster':
+        pl.hasGun = true; this.sfx('powerup'); this.popup(it, 'BLASTER!', 'cyan');
+        break;
+      case 'jetpack':
+        pl.hasJet = true; pl.fuel = CFG.JET_FUEL; this.sfx('powerup'); this.popup(it, 'PLECAK!', 'cyan');
+        break;
+      case 'fuel':
+        if (!pl.hasJet || pl.fuel > CFG.JET_FUEL - 0.05) return;   // nie bierzemy, gdy nie trzeba
+        pl.fuel = Math.min(CFG.JET_FUEL, pl.fuel + CFG.FUEL_CAN);
+        it.visible = false; it.respawn = CFG.FUEL_RESPAWN;
+        this.sfx('fuel');
+        return;
+      case 'life':
+        this.emit('life'); this.sfx('life'); this.popup(it, '+1 ŻYCIE', 'green');
+        break;
+    }
+    it.dead = true;
+  }
+
+  addScore(n, at, show) {
+    this.emit('score', { n });
+    if (show) this.popup(at, String(n), 'yellow');
+  }
+
+  popup(at, text, color) { this.fx.push(new Popup(at.cx, at.y - 4, text, color)); }
+
+  checkPlayer() {
+    const pl = this.player;
+    if (pl.dead || this.finished) return;
+    if (pl.y > this.level.ph + 24) { pl.kill(this, 'fall'); return; }
+    if (pl.invuln <= 0) {
+      if (this.level.hazardAt(pl)) { pl.kill(this); return; }
+      for (const l of this.lasers) if (l.state === 'on' && Phys.overlap(pl, l)) { pl.kill(this); return; }
+      const body = { x: pl.x + 1, y: pl.y + 1, w: pl.w - 2, h: pl.h - 2 };   // odrobina wyrozumiałości
+      for (const e of this.enemies) if (Phys.overlap(body, e)) { pl.kill(this); return; }
+    }
+    for (const c of this.checkpoints) {
+      if (!c.active && Phys.overlap(pl, c)) {
+        for (const o of this.checkpoints) o.active = false;
+        c.active = true;
+        this.respawnPoint = { x: c.cx - pl.w / 2, y: c.y + c.h - pl.h };
+        this.sfx('checkpoint'); this.popup(c, 'ZAPISANO', 'green');
+      }
+    }
+    const d = this.door;
+    if (d && d.state === 'open' && pl.onGround && Math.abs(pl.cx - d.cx) < 6 && pl.y + pl.h > d.y + 20) {
+      this.finished = true; pl.visible = false; pl.thrustOff(this);
+      this.sfx('exit'); this.emit('exit');
+    }
+  }
+
+  playerDied() {
+    const pl = this.player;
+    pl.thrustOff(this);
+    pl.dead = true; pl.visible = false;
+    this.explode(pl.cx, pl.cy, ['O', 'y', 'G', 'C']);
+    this.sfx('death');
+    this.deathT = 1.6;
+  }
+
+  respawn() {
+    const r = this.respawnPoint;
+    this.player.respawnAt(r.x, r.y);
+    this.shots = []; this.ebullets = [];
+    this.snapCamera();
+  }
+
+  enemyKilled(e) {
+    this.explode(e.cx, e.cy, ['P', 'R', 'G', 'y']);
+    this.addScore(e.score, e, true);
+    this.sfx('explode');
+  }
+
+  explode(cx, cy, colors) {
+    this.fx.push(new Explosion(cx, cy));
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + Math.random() * 0.5;
+      const v = 50 + Math.random() * 60;
+      this.fx.push(new Particle(cx, cy, Math.cos(a) * v, Math.sin(a) * v - 60, colors[i % colors.length]));
+    }
+  }
+
+  spark(x, y) {
+    for (let i = 0; i < 3; i++) this.fx.push(new Particle(x, y, (Math.random() - 0.5) * 80, -Math.random() * 60, 'y'));
+  }
+
+  spawnShot(pl) {
+    const x = pl.facing > 0 ? pl.x + pl.w : pl.x - 8;
+    this.shots.push(new Shot(x, pl.y + 6, pl.facing));
+    this.sfx('shoot');
+  }
+
+  spawnEBullet(x, y, dir) {
+    this.ebullets.push(new EBullet(x, y, dir));
+    if (Math.abs(this.player.cx - x) < 200) this.sfx('eshoot');
+  }
+
+  lineOfSight(x0, y, x1) {
+    const T = CFG.TILE, ty = Math.floor(y / T);
+    const a = Math.floor(Math.min(x0, x1) / T), b = Math.floor(Math.max(x0, x1) / T);
+    for (let tx = a; tx <= b; tx++) if (this.level.solid(tx, ty)) return false;
+    return true;
+  }
+
+  // ---- kamera: martwa strefa wokół gracza + wygładzanie, przycięta do granic poziomu ----
+  camTarget() {
+    const pl = this.player, c = this.cam;
+    const x = pl.cx - CFG.VIEW_W / 2, y = pl.cy - CFG.VIEW_H / 2 - 8;
+    if (x > c.tx + 16) c.tx = x - 16;
+    if (x < c.tx - 16) c.tx = x + 16;
+    if (y > c.ty + 10) c.ty = y - 10;
+    if (y < c.ty - 24) c.ty = y + 24;
+    c.tx = this.clampCam(c.tx, this.level.pw, CFG.VIEW_W);
+    c.ty = this.clampCam(c.ty, this.level.ph, CFG.VIEW_H);
+  }
+  clampCam(v, size, view) {
+    if (size <= view) return (size - view) / 2;
+    return Math.max(0, Math.min(size - view, v));
+  }
+  updateCamera(dt) {
+    const c = this.cam;
+    c.prevX = c.x; c.prevY = c.y;
+    if (!this.player.dead) this.camTarget();
+    const k = Math.min(1, dt * 8);
+    c.x += (c.tx - c.x) * k;
+    c.y += (c.ty - c.y) * k;
+  }
+  snapCamera() {
+    const c = this.cam, pl = this.player;
+    c.tx = pl.cx - CFG.VIEW_W / 2; c.ty = pl.cy - CFG.VIEW_H / 2 - 8;
+    this.camTarget();
+    c.x = c.prevX = c.tx; c.y = c.prevY = c.ty;
+  }
+}
+</script>
+<script>/* js/gfx.js */
+'use strict';
+/* Śrubka – grafika w przeglądarce.
+   1. Każdy arkusz z ART rysujemy na <canvas>, zamieniamy na PNG (data URL) i dopisujemy klasę CSS
+      .s-<nazwa> z obrazkiem i wymiarami (--bw/--bh arkusz, --w/--h klatka) w pikselach gry.
+   2. Element z klasą .spr pokazuje jedną klatkę: wybiera ją zmienna --f (kolumna) i --v (wiersz).
+   3. Powiększenie robi CSS: wszystkie wymiary są mnożone przez --s (ile pikseli ekranu na piksel gry),
+      a image-rendering: pixelated nie rozmywa pikseli. */
+
+const PALETTE_RGB = Object.fromEntries(Object.entries(PALETTE).map(([k, hex]) =>
+  [k, [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))]));
+
+function pixToDataURL(pix) {
+  const c = document.createElement('canvas');
+  c.width = pix.w; c.height = pix.h;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(pix.w, pix.h);
+  pix.d.forEach((ch, i) => {
+    if (!ch) return;
+    const [r, g, b] = PALETTE_RGB[ch];
+    img.data.set([r, g, b, 255], i * 4);
+  });
+  ctx.putImageData(img, 0, 0);
+  return c.toDataURL('image/png');
+}
+
+const Gfx = {
+  urls: {},
+
+  build() {
+    const sheets = ART.buildAll();
+    const rules = [];
+    for (const [name, sh] of Object.entries(sheets)) {
+      const url = pixToDataURL(sh.pix);
+      this.urls[name] = url;
+      if (name.startsWith('font_')) {
+        rules.push(`.c-${name.slice(5)} .ch{background-image:url(${url})}`);
+      } else {
+        rules.push(`.s-${name}{background-image:url(${url});--bw:${sh.pix.w};--bh:${sh.pix.h};--w:${sh.fw};--h:${sh.fh}}`);
+      }
+    }
+    rules.push(`.ch{--bw:${FONT_CHARS.length * FONT_CELL_W}}`);
+    const style = document.createElement('style');
+    style.id = 'gfx';
+    style.textContent = rules.join('\n');
+    document.head.appendChild(style);
+  },
+
+  // <div class="spr s-…"> w położeniu (x, y) pikseli gry; opcjonalnie klatka f i wariant v
+  sprite(sheet, x, y, f = 0, v = 0, extra = '') {
+    const el = document.createElement('div');
+    el.className = `spr s-${sheet} ${extra}`.trim();
+    setVars(el, { '--x': x, '--y': y });
+    if (f) el.style.setProperty('--f', f);
+    if (v) el.style.setProperty('--v', v);
+    return el;
+  },
+};
+
+function setVars(el, vars) {
+  for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v);
+}
+
+// ---------- napisy z czcionki pikselowej: jeden <i> na znak ----------
+function glyphIndex(ch) {
+  return FONT_INDEX.has(ch) ? FONT_INDEX.get(ch) : FONT_INDEX.get('?');
+}
+
+function makeText(str, x, y, color = 'white', zoom = 1) {
+  const el = document.createElement('div');
+  el.className = 'txt c-' + color;
+  setVars(el, { '--x': x, '--y': y, '--z': zoom });
+  setText(el, str);
+  return el;
+}
+
+function setText(el, str) {
+  str = String(str).toLocaleUpperCase('pl-PL');
+  if (el._text === str) return;
+  el._text = str;
+  const chars = [...str];
+  while (el.children.length > chars.length) el.lastChild.remove();
+  while (el.children.length < chars.length) {
+    const i = document.createElement('i');
+    i.className = 'ch';
+    el.appendChild(i);
+  }
+  chars.forEach((ch, n) => el.children[n].style.setProperty('--f', glyphIndex(ch)));
+}
+
+function textWidth(str, zoom = 1) {
+  return [...String(str)].length * FONT_CELL_W * zoom;
+}
+
+// dzieli napis na wiersze nie szersze niż maxW pikseli: łamie na spacjach, a zawsze na '\n'
+function wrapText(str, maxW, zoom = 1) {
+  const lines = [];
+  for (const para of String(str).split('\n')) {
+    let line = '';
+    for (const word of para.split(' ')) {
+      const next = line ? line + ' ' + word : word;
+      if (line && textWidth(next, zoom) > maxW) { lines.push(line); line = word; } else line = next;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+// napis wyśrodkowany w poziomie na ekranie 320 px
+function centerText(str, y, color, zoom = 1) {
+  return makeText(str, Math.round((CFG.SCREEN_W - textWidth(str, zoom)) / 2), y, color, zoom);
+}
+</script>
+<script>/* js/audio.js */
+'use strict';
+/* Śrubka – dźwięk. Wszystkie efekty są syntezowane na bieżąco przez Web Audio:
+   oscylator (fala prostokątna jak w głośniczku PC) z obwiednią głośności i zmianą częstotliwości,
+   do tego szum przez filtr dolnoprzepustowy (wybuchy, plecak odrzutowy).
+   Przeglądarka pozwala włączyć dźwięk dopiero po geście użytkownika – stąd Sfx.unlock(). */
+
+const Sfx = {
+  ctx: null, master: null, noiseBuf: null, jet: null,
+  muted: false,
+
+  // Wołane z obsługi klawiszy, więc nie może rzucić wyjątku: bez dźwięku gra działa dalej.
+  unlock() {
+    try {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        const ctx = new AC();
+        this.master = ctx.createGain();
+        this.master.gain.value = this.muted ? 0 : 0.22;
+        this.master.connect(ctx.destination);
+        const n = ctx.sampleRate;
+        this.noiseBuf = ctx.createBuffer(1, n, n);
+        const d = this.noiseBuf.getChannelData(0);
+        for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+        this.ctx = ctx;
+      }
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    } catch (e) { /* np. przeglądarka bez Web Audio albo odmowa w ramce */ }
+  },
+
+  setMuted(m) {
+    this.muted = m;
+    if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.22, this.ctx.currentTime, 0.02);   // ctx jest ustawiany jako ostatni
+  },
+
+  get ready() { return this.ctx && this.ctx.state === 'running'; },
+
+  tone(freq, dur, { type = 'square', slide = 0, vol = 0.4, delay = 0 } = {}) {
+    const t = this.ctx.currentTime + delay;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, slide), t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(this.master);
+    o.start(t); o.stop(t + dur + 0.02);
+  },
+
+  noise(dur, { vol = 0.5, freq = 3000, slide = 150, delay = 0 } = {}) {
+    const t = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+    src.buffer = this.noiseBuf;
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(freq, t);
+    f.frequency.exponentialRampToValueAtTime(slide, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t); src.stop(t + dur + 0.02);
+  },
+
+  seq(notes, step, opt = {}) {
+    notes.forEach((n, i) => { if (n) this.tone(n, step * 0.9, Object.assign({}, opt, { delay: (opt.delay || 0) + i * step })); });
+  },
+
+  // ciągły syk plecaka odrzutowego
+  jetOn() {
+    if (this.jet) return;
+    const src = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+    src.buffer = this.noiseBuf; src.loop = true;
+    f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.8;
+    g.gain.setValueAtTime(0, this.ctx.currentTime);
+    g.gain.linearRampToValueAtTime(0.35, this.ctx.currentTime + 0.05);
+    src.connect(f).connect(g).connect(this.master);
+    src.start();
+    this.jet = { src, g };
+  },
+  jetOff() {
+    if (!this.jet) return;
+    const { src, g } = this.jet, t = this.ctx.currentTime;
+    g.gain.setTargetAtTime(0, t, 0.03);
+    src.stop(t + 0.2);
+    this.jet = null;
+  },
+
+  play(name) {
+    if (!this.ready) return;
+    switch (name) {
+      case 'jump': this.tone(320, 0.12, { slide: 640, vol: 0.25 }); break;
+      case 'land': this.tone(110, 0.05, { type: 'triangle', vol: 0.35 }); break;
+      case 'nut': this.tone(880, 0.05, { vol: 0.2 }); this.tone(1320, 0.06, { vol: 0.2, delay: 0.05 }); break;
+      case 'crystal': this.seq([988, 1319], 0.05, { vol: 0.25 }); break;
+      case 'chip': this.seq([784, 988, 1175], 0.045, { vol: 0.25 }); break;
+      case 'gear': this.seq([523, 659, 784, 1047, 1319], 0.04, { vol: 0.25 }); break;
+      case 'key': this.seq([523, 659, 784, 1047], 0.07, { vol: 0.3 }); break;
+      case 'door': this.tone(110, 0.45, { type: 'sawtooth', slide: 330, vol: 0.2 }); break;
+      case 'powerup': this.seq([392, 523, 659, 784, 1047, 1319], 0.05, { vol: 0.25 }); break;
+      case 'fuel': this.tone(300, 0.15, { type: 'triangle', slide: 900, vol: 0.4 }); break;
+      case 'life': this.seq([523, 784, 1047, 1568, 2093], 0.06, { vol: 0.25 }); break;
+      case 'shoot': this.tone(1500, 0.09, { slide: 250, vol: 0.18 }); break;
+      case 'eshoot': this.tone(500, 0.1, { type: 'sawtooth', slide: 150, vol: 0.12 }); break;
+      case 'hit': this.tone(220, 0.05, { vol: 0.3 }); this.noise(0.05, { vol: 0.3 }); break;
+      case 'explode': this.noise(0.4, { vol: 0.6, freq: 3500, slide: 80 }); break;
+      case 'death':
+        this.tone(700, 0.8, { type: 'sawtooth', slide: 50, vol: 0.25 });
+        this.noise(0.6, { vol: 0.5, freq: 2500, slide: 60 });
+        break;
+      case 'checkpoint': this.seq([659, 988, 1319], 0.08, { vol: 0.25 }); break;
+      case 'laser': this.tone(1800, 0.06, { slide: 1100, vol: 0.05 }); break;
+      case 'exit': this.seq([523, 659, 784, 1047, 784, 1047], 0.08, { vol: 0.25 }); break;
+      case 'jetOn': this.jetOn(); break;
+      case 'jetOff': this.jetOff(); break;
+      case 'menu': this.tone(660, 0.03, { vol: 0.15 }); break;
+      case 'select': this.tone(990, 0.07, { vol: 0.2 }); break;
+      case 'tick': this.tone(1200, 0.02, { vol: 0.08 }); break;
+      case 'extra': this.seq([1047, 1319, 1568, 2093], 0.07, { vol: 0.25 }); break;
+      case 'gameover': this.seq([392, 330, 262, 196], 0.28, { type: 'triangle', vol: 0.4 }); break;
+      case 'victory': this.seq([523, 523, 784, 784, 880, 1047, 880, 784, 0, 659, 784, 1047], 0.12, { vol: 0.25 }); break;
+      case 'title': this.seq([392, 0, 523, 0, 659, 587, 523, 440, 494, 523, 0, 784], 0.11, { vol: 0.2 }); break;
+    }
+  },
+};
+</script>
+<script>/* js/input.js */
+'use strict';
+/* Śrubka – klawiatura i pad.
+   held     – akcje trzymane teraz,
+   pressed  – akcje wciśnięte od poprzedniego kroku symulacji.
+   Zdarzenia klawiatury przychodzą w dowolnej chwili, a symulacja liczy się stałymi krokami,
+   więc wciśnięcia zbieramy w buforze i oddajemy na początku najbliższego kroku (beginStep). */
+
+const KEYMAP = {
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+  ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
+  Space: 'jump', KeyZ: 'jump',
+  KeyX: 'fire', KeyJ: 'fire', ControlLeft: 'fire', ControlRight: 'fire',
+  KeyC: 'jet', KeyK: 'jet', ShiftLeft: 'jet', ShiftRight: 'jet',
+  Enter: 'start', NumpadEnter: 'start', Escape: 'pause', KeyP: 'pause',
+  KeyM: 'mute', KeyF: 'fullscreen', KeyQ: 'quit', Backspace: 'back',
+};
+const PREVENT = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Backspace']);
+
+const Input = {
+  keys: new Set(), held: new Set(), buf: new Set(), pressed: new Set(),
+  pad: new Set(),
+  text: [], textMode: false,
+
+  init() {
+    addEventListener('keydown', e => {
+      Sfx.unlock();
+      if (this.textMode) {
+        if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Escape') this.text.push(e.key);
+        else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) this.text.push(e.key);
+        if (e.key === 'Backspace' || e.key === ' ') e.preventDefault();
+        if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      }
+      const a = KEYMAP[e.code];
+      if (!a) return;
+      if (PREVENT.has(e.code)) e.preventDefault();
+      if (!e.repeat) this.buf.add(a);
+      this.keys.add(e.code);
+    });
+    addEventListener('keyup', e => this.keys.delete(e.code));
+    addEventListener('blur', () => this.keys.clear());
+    addEventListener('pointerdown', () => Sfx.unlock());
+  },
+
+  beginStep() {
+    this.held.clear();
+    for (const k of this.keys) this.held.add(KEYMAP[k]);
+    this.pollPad();
+    for (const a of this.pad) this.held.add(a);
+    const p = this.pressed;
+    this.pressed = this.buf;
+    this.buf = p; this.buf.clear();
+  },
+
+  // Gamepad API: standardowy układ przycisków (A skok, X strzał, B/RT plecak, Start pauza)
+  padPrev: new Set(),
+  pollPad() {
+    this.pad.clear();
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of pads) {
+      if (!gp) continue;
+      const b = i => gp.buttons[i] && gp.buttons[i].pressed;
+      const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
+      if (b(14) || ax < -0.4) this.pad.add('left');
+      if (b(15) || ax > 0.4) this.pad.add('right');
+      if (b(12) || ay < -0.5) this.pad.add('up');
+      if (b(13) || ay > 0.5) this.pad.add('down');
+      if (b(0)) { this.pad.add('jump'); this.pad.add('start'); }
+      if (b(2)) this.pad.add('fire');
+      if (b(1) || b(7) || b(5)) this.pad.add('jet');
+      if (b(9)) this.pad.add('pause');
+    }
+    for (const a of this.pad) if (!this.padPrev.has(a)) this.buf.add(a);
+    this.padPrev = new Set(this.pad);
+  },
+
+  down(a) { return this.held.has(a); },
+  hit(a) { return this.pressed.has(a); },
+  any(...as) { return as.some(a => this.pressed.has(a)); },
+
+  player() {
+    return {
+      left: this.down('left'), right: this.down('right'), up: this.down('up'), down: this.down('down'),
+      jump: this.down('jump'), jumpPressed: this.hit('jump'), upPressed: this.hit('up'),
+      fire: this.down('fire'), jet: this.down('jet'),
+    };
+  },
+};
+</script>
+<script>/* js/render.js */
+'use strict';
+/* Śrubka – rysowanie w DOM.
+   #world to jeden duży <div> z całym poziomem; kamera przesuwa go przez transform.
+   - kafelki: statyczne <div> ustawione zmiennymi CSS --tx/--ty (powiększenie robi CSS),
+   - tylna ściana: jeden <div> z powtarzanym tłem na każdy poziomy odcinek,
+   - obiekty: <div> tworzone przy pierwszym rysowaniu i usuwane, gdy obiekt znika;
+     położenie = interpolacja prevX→x (alpha = ułamek kroku fizyki, który już upłynął),
+   - animacje kafelków i przedmiotów idą z jednego zegara: atrybuty data-a2/data-a4 na #world. */
+
+const Z = { back: 0, tile: 1, beam: 2, door: 3, item: 4, platform: 5, enemy: 6, player: 7, shot: 8, liquid: 9, fx: 10 };
+
+const Render = {
+  S: 1,                 // pikseli CSS na piksel gry
+  els: new Map(), stamp: 0,
+
+  init() {
+    this.root = document.getElementById('screen');
+    this.view = document.getElementById('view');
+    this.world = document.getElementById('world');
+    this.far = document.getElementById('stars-far');
+    this.near = document.getElementById('stars-near');
+    this.resize();
+    addEventListener('resize', () => this.resize());
+  },
+
+  // Skala: największa całkowita liczba pikseli URZĄDZENIA na piksel gry, która się mieści.
+  resize() {
+    const dpr = window.devicePixelRatio || 1;
+    const fit = Math.min(innerWidth / CFG.SCREEN_W, innerHeight / CFG.SCREEN_H);
+    const k = Math.floor(fit * dpr);
+    this.S = k >= 1 ? k / dpr : fit;                        // bardzo małe okno: skala ułamkowa zamiast przycięcia
+    document.documentElement.style.setProperty('--s', this.S);
+  },
+
+  clearWorld() {
+    this.world.textContent = '';
+    this.els.clear();
+    this.level = null;
+  },
+
+  buildLevel(w) {
+    this.clearWorld();
+    const L = w.level;
+    this.level = L;
+    const frag = document.createDocumentFragment();
+    setVars(this.world, { '--lw': L.pw, '--lh': L.ph });
+    for (const r of L.backWallRuns()) {
+      const el = document.createElement('div');
+      el.className = 'bw s-backwall';
+      setVars(el, { '--tx': r.tx, '--ty': r.ty, '--len': r.len, '--ox': (r.tx % 2) * 16, '--oy': (r.ty % 2) * 16 });
+      frag.appendChild(el);
+    }
+    for (const t of L.visualTiles()) {
+      const el = document.createElement('div');
+      el.className = `spr tile s-${t.sheet}` + (t.anim ? ` a${t.anim}` : '');
+      setVars(el, { '--tx': t.tx, '--ty': t.ty });
+      if (t.f) el.style.setProperty('--f', t.f);
+      if (t.v) el.style.setProperty('--v', t.v);
+      el.style.zIndex = t.sheet.startsWith('t_acid') ? Z.liquid : Z.tile;
+      frag.appendChild(el);
+    }
+    for (const l of w.lasers) {
+      const el = document.createElement('div');
+      el.className = 'beam a2';
+      setVars(el, { '--tx': Math.floor(l.x / 16), '--ty': Math.floor(l.y / 16), '--len': l.len });
+      el.style.zIndex = Z.beam;
+      l.el = el;
+      frag.appendChild(el);
+    }
+    this.world.appendChild(frag);
+  },
+
+  // ---- jedna klatka obrazu ----
+  frame(w, alpha, time) {
+    const S = this.S;
+    const c = w.cam;
+    const cx = Math.round(c.prevX + (c.x - c.prevX) * alpha);
+    const cy = Math.round(c.prevY + (c.y - c.prevY) * alpha);
+    this.world.style.transform = `translate3d(${-cx * S}px, ${-cy * S}px, 0)`;
+    this.stars(cx, cy);
+    const a2 = Math.floor(time * 3) % 2, a4 = Math.floor(time * 6) % 4;
+    if (this.world.dataset.a2 != a2) this.world.dataset.a2 = a2;
+    if (this.world.dataset.a4 != a4) this.world.dataset.a4 = a4;
+
+    for (const l of w.lasers) {
+      if (l.el._st === l.state) continue;
+      l.el._st = l.state;
+      l.el.className = 'beam a2 ' + (l.state === 'on' ? 's-beamOn' : l.state === 'warn' ? 's-beamWarn' : 'off');
+    }
+
+    this.stamp++;
+    if (w.door) this.sync(w.door, alpha, Z.door);
+    for (const e of w.checkpoints) this.sync(e, alpha, Z.door);
+    for (const e of w.items) this.sync(e, alpha, Z.item);
+    for (const e of w.platforms) this.sync(e, alpha, Z.platform);
+    for (const e of w.enemies) this.sync(e, alpha, Z.enemy);
+    this.syncPlayer(w.player, alpha, time);
+    for (const e of w.shots) this.sync(e, alpha, Z.shot);
+    for (const e of w.ebullets) this.sync(e, alpha, Z.shot);
+    for (const e of w.fx) this.sync(e, alpha, Z.fx);
+    for (const [ent, el] of this.els) {
+      if (el._stamp !== this.stamp) { el.remove(); this.els.delete(ent); }
+    }
+  },
+
+  stars(cx, cy) {
+    const S = this.S;
+    this.far.style.backgroundPosition = `${-Math.round(cx * 0.15) * S}px ${-Math.round(cy * 0.15) * S}px`;
+    this.near.style.backgroundPosition = `${-Math.round(cx * 0.35) * S}px ${-Math.round(cy * 0.35) * S}px`;
+  },
+
+  create(e, z) {
+    let el;
+    if (e instanceof Popup) {
+      el = makeText(e.text, 0, 0, e.color);
+      el.classList.add('popup');
+      e.tw = textWidth(e.text);
+    } else if (e instanceof Particle) {
+      el = document.createElement('div');
+      el.className = 'particle';
+      el.style.background = PALETTE[e.color];
+    } else {
+      el = document.createElement('div');
+      el.className = `spr ent s-${e.sheet}` + (e.anim ? ` a${e.anim}` : '');
+    }
+    el.style.zIndex = z;
+    this.world.appendChild(el);
+    this.els.set(e, el);
+    el._f = -1;
+    return el;
+  },
+
+  sync(e, alpha, z) {
+    const el = this.els.get(e) || this.create(e, z);
+    el._stamp = this.stamp;
+    const S = this.S;
+    let x = e.prevX + (e.x - e.prevX) * alpha + e.ox;
+    const y = e.prevY + (e.y - e.prevY) * alpha + e.oy;
+    if (e.tw) x -= e.tw / 2;
+    const tr = `translate3d(${Math.round(x) * S}px, ${Math.round(y) * S}px, 0)` + (e.flip ? ' scaleX(-1)' : '');
+    if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
+    if (!e.anim && el._f !== e.frame) { el.style.setProperty('--f', e.frame); el._f = e.frame; }
+    const vis = e.visible !== false;
+    if (el._vis !== vis) { el.style.display = vis ? '' : 'none'; el._vis = vis; }
+    const hit = e.flash > 0;
+    if (el._hit !== hit) { el.classList.toggle('hit', hit); el._hit = hit; }
+    return el;
+  },
+
+  // Gracz to kilka warstw w jednym kontenerze: plecak (z tyłu), ciało, blaster, płomień.
+  syncPlayer(p, alpha, time) {
+    let el = this.els.get(p);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'ent player';
+      el.innerHTML = '<div class="spr s-jetpackOn"></div><div class="spr s-robot"></div>' +
+        '<div class="spr s-gunOn"></div><div class="spr s-flame flame"></div>';
+      el.style.zIndex = Z.player;
+      [el._jet, el._body, el._gun, el._flame] = el.children;
+      this.world.appendChild(el);
+      this.els.set(p, el);
+    }
+    el._stamp = this.stamp;
+    this.sync(p, alpha, Z.player);
+    if (el._bf !== p.frame) { el._body.style.setProperty('--f', p.frame); el._bf = p.frame; }
+    const blink = p.invuln > 0 && !p.dead && Math.floor(time * 12) % 2 === 0;
+    el.style.opacity = blink ? '0.25' : '';
+    el._jet.style.display = p.hasJet && !p.climbing ? '' : 'none';
+    el._gun.style.display = p.hasGun && !p.climbing ? '' : 'none';
+    el._flame.style.display = p.thrusting ? '' : 'none';
+    el._flame.style.setProperty('--f', Math.floor(time * 20) % 2);
+  },
+};
+</script>
+<script>/* js/ui.js */
+'use strict';
+/* Śrubka – pasek stanu i ekrany (menu, pomoc, wyniki…). Wszystko to zwykłe <div> w #hud i #overlay,
+   ustawiane w pikselach gry przez zmienne --x/--y. */
+
+const Store = {
+  get(k, def) {
+    try { const v = localStorage.getItem('srubka.' + k); return v === null ? def : JSON.parse(v); } catch (e) { return def; }
+  },
+  set(k, v) { try { localStorage.setItem('srubka.' + k, JSON.stringify(v)); } catch (e) { /* tryb prywatny itp. */ } },
+};
+
+const DEFAULT_SCORES = [
+  ['ZĘBATKA', 30000, 6], ['TRYBIK', 24000, 5], ['SPRĘŻYNA', 18000, 4], ['DIODA', 13000, 4],
+  ['NAKRĘTKA', 9000, 3], ['KÓŁKO', 6000, 2], ['TRANZYSTOR', 3500, 2], ['ŚRUBOKRĘT', 1500, 1],
+].map(([name, score, level]) => ({ name, score, level }));
+
+const UI = {
+  init() {
+    this.overlay = document.getElementById('overlay');
+    this.hudEl = document.getElementById('hud');
+    this.buildHud();
+  },
+
+  clear() { this.overlay.textContent = ''; this.overlay.className = ''; },
+  add(el) { this.overlay.appendChild(el); return el; },
+  text(str, x, y, color, zoom) { return this.add(makeText(str, x, y, color, zoom)); },
+  center(str, y, color, zoom) { return this.add(centerText(str, y, color, zoom)); },
+  dim(on = true) { this.overlay.classList.toggle('dim', on); },
+
+  panel(x, y, w, h) {
+    const el = document.createElement('div');
+    el.className = 'panel';
+    setVars(el, { '--x': x, '--y': y, '--pw': w, '--ph': h });
+    return this.add(el);
+  },
+
+  sprite(sheet, x, y, f, v) { return this.add(Gfx.sprite(sheet, x, y, f, v)); },
+
+  // Menu: lista napisów; wybrany jest żółty i ma strzałkę.
+  menu(items, y, step = 14) {
+    const m = { sel: 0, els: [], items };
+    const w = Math.max(...items.map(s => textWidth(s.label || s)));
+    const x = Math.round((CFG.SCREEN_W - w) / 2);
+    items.forEach((it, i) => m.els.push(this.text(it.label || it, x, y + i * step, it.disabled ? 'dim' : 'white')));
+    m.arrow = this.text('→', x - 12, y, 'yellow');
+    m.set = sel => {
+      m.sel = sel;
+      m.els.forEach((el, i) => el.className = 'txt c-' + (items[i].disabled ? 'dim' : i === sel ? 'yellow' : 'white'));
+      m.arrow.style.setProperty('--y', y + sel * step);
+    };
+    m.move = d => {
+      let s = m.sel;
+      do { s = (s + d + items.length) % items.length; } while (items[s].disabled && s !== m.sel);
+      if (s !== m.sel) { m.set(s); Sfx.play('menu'); }
+    };
+    m.set(0);
+    return m;
+  },
+
+  // ---------- pasek stanu ----------
+  buildHud() {
+    const h = this.hudEl;
+    const add = el => { h.appendChild(el); return el; };
+    add(Gfx.sprite('lifeIcon', 4, 4));
+    this.hLives = add(makeText('×3', 14, 3, 'white'));
+    add(makeText('PUNKTY', 36, 3, 'gray'));
+    this.hScore = add(makeText('000000', 78, 3, 'white'));
+    add(makeText('POZIOM', 126, 3, 'gray'));
+    this.hLevel = add(makeText('1', 168, 3, 'white'));
+    this.hKey = add(Gfx.sprite('i_key', 184, 0));
+    this.hGun = add(Gfx.sprite('i_blaster', 202, 0));
+    this.hJet = add(Gfx.sprite('i_jetpack', 220, 0));
+    this.hFuel = add(document.createElement('div'));
+    this.hFuel.className = 'fuel';
+    setVars(this.hFuel, { '--x': 240, '--y': 6 });
+    this.hFuel.innerHTML = '<div></div>';
+  },
+
+  showHud(on) { this.hudEl.style.visibility = on ? '' : 'hidden'; },
+
+  updateHud(sess, w) {
+    setText(this.hLives, '×' + sess.lives);
+    setText(this.hScore, String(sess.score).padStart(6, '0'));
+    setText(this.hLevel, String(sess.level + 1));
+    const p = w.player;
+    this.toggle(this.hKey, 'off', !p.hasKey);
+    this.toggle(this.hGun, 'gone', !p.hasGun);
+    this.toggle(this.hJet, 'gone', !p.hasJet);
+    this.toggle(this.hFuel, 'gone', !p.hasJet);
+    const fuel = Math.round((p.fuel / CFG.JET_FUEL) * 74);
+    if (this.hFuel._v !== fuel) {
+      this.hFuel._v = fuel;
+      this.hFuel.firstChild.style.setProperty('--fw', fuel);
+      this.toggle(this.hFuel, 'low', fuel < 18);
+    }
+  },
+  toggle(el, cls, on) { if (el.classList.contains(cls) !== on) el.classList.toggle(cls, on); },
+
+  // ---------- ekrany ----------
+  title() {
+    this.sprite('logo', Math.round((CFG.SCREEN_W - ART.sheets.logo.fw) / 2), 14);
+    this.center('PRZYGODA NA STACJI ORBITALNEJ', 70, 'cyan');
+    const m = this.menu(['NOWA GRA', 'WYBÓR POZIOMU', 'STEROWANIE', 'NAJLEPSZE WYNIKI'], 90, 12);
+    this.center('M – DŹWIĘK   F – PEŁNY EKRAN', 160, 'dim');
+    this.center('ENTER LUB SPACJA – WYBÓR', 172, 'dim');
+    m.robot = this.sprite('robot', -16, 142);
+    return m;
+  },
+
+  levels(unlocked) {
+    this.center('WYBÓR POZIOMU', 16, 'yellow', 2);
+    const items = LEVELS.map((l, i) => i < unlocked
+      ? { label: `${i + 1}. ${l.name}` } : { label: `${i + 1}. ??????`, disabled: true });
+    items.push({ label: 'POWRÓT' });
+    const m = this.menu(items, 52, 14);
+    this.center('NOWE POZIOMY ODBLOKOWUJESZ, PRZECHODZĄC GRĘ', 170, 'dim');
+    return m;
+  },
+
+  help() {
+    this.center('STEROWANIE', 6, 'yellow', 2);
+    const rows = [
+      ['← → A D', 'RUCH'], ['SPACJA Z ↑', 'SKOK'], ['↑ ↓', 'DRABINA'], ['↓ + SKOK', 'ZESKOK W DÓŁ'],
+      ['X CTRL', 'STRZAŁ'], ['C SHIFT', 'PLECAK'], ['ESC P', 'PAUZA'], ['M / F', 'DŹWIĘK / EKRAN'],
+    ];
+    rows.forEach(([k, d], i) => { this.text(k, 19, 34 + i * 13, 'cyan'); this.text(d, 87, 34 + i * 13, 'white'); });
+    const legend = [
+      ['i_key', 'KARTA DOSTĘPU'], ['i_nut', 'NAKRĘTKA 50'], ['i_crystal', 'KRYSZTAŁ 100'],
+      ['i_chip', 'CHIP 250'], ['i_gear', 'ZĘBATKA 500'], ['i_blaster', 'BLASTER'],
+      ['i_jetpack', 'PLECAK ODRZUTOWY'], ['i_fuel', 'PALIWO'], ['i_life', 'DODATKOWE ŻYCIE'],
+    ];
+    legend.forEach(([s, d], i) => { this.sprite(s, 187, 30 + i * 15); this.text(d, 205, 33 + i * 15, 'white'); });
+    this.center('DOWOLNY KLAWISZ – POWRÓT', 178, 'dim');
+  },
+
+  scores(list, highlight) {
+    this.center('NAJLEPSZE WYNIKI', 12, 'yellow', 2);
+    list.forEach((s, i) => {
+      const c = i === highlight ? 'yellow' : 'white';
+      const y = 46 + i * 14;
+      this.text(`${i + 1}.`, 52, y, 'gray');
+      this.text(s.name, 72, y, c);
+      this.text(String(s.score).padStart(6, ' '), 196, y, c);
+      this.text('POZ ' + s.level, 244, y, 'dim');
+    });
+    this.center('DOWOLNY KLAWISZ – POWRÓT', 172, 'dim');
+  },
+
+  intro(level) {
+    this.dim(true);
+    const hint = wrapText(level.hint, 216), extra = (hint.length - 1) * 11;
+    const y = 50 - Math.round(extra / 2);
+    this.panel(32, y, 256, 84 + extra);
+    this.center(`POZIOM ${level.index + 1}`, y + 10, 'yellow', 2);
+    this.center(level.name, y + 38, 'white');
+    hint.forEach((line, i) => this.center(line, y + 56 + i * 11, 'cyan'));
+    return this.center('NACIŚNIJ SKOK', y + 70 + extra, 'dim');
+  },
+
+  pause() {
+    this.dim(true);
+    this.panel(70, 60, 180, 68);
+    this.center('PAUZA', 70, 'yellow', 2);
+    this.center('ESC – GRAJ DALEJ', 98, 'white');
+    this.center('Q – WYJŚCIE DO MENU', 112, 'white');
+  },
+};
+</script>
+<script>/* js/game.js */
+'use strict';
+/* Śrubka – stany gry i główna pętla.
+   Pętla: requestAnimationFrame mierzy czas klatki, dokłada go do akumulatora i wykonuje tyle
+   stałych kroków symulacji (CFG.STEP = 1/60 s), ile się zmieści. Resztę (alpha) render używa
+   do interpolacji położeń, więc ruch jest płynny przy 60, 75, 144 Hz i każdej innej częstotliwości. */
+
+const STATES = {};
+
+const Game = {
+  state: null, t: 0, time: 0,
+  world: null, sess: null, m: null,
+
+  set(name, arg) {
+    if (this.state && STATES[this.state].exit) STATES[this.state].exit.call(this);
+    this.state = name; this.t = 0;
+    UI.clear();
+    STATES[name].enter.call(this, arg);
+  },
+
+  update(dt) {
+    this.time += dt; this.t += dt;
+    if (Input.hit('mute')) { Sfx.setMuted(!Sfx.muted); Store.set('muted', Sfx.muted); }
+    if (Input.hit('fullscreen')) toggleFullscreen();
+    STATES[this.state].update.call(this, dt);
+  },
+
+  render(alpha) {
+    const s = STATES[this.state];
+    if (this.world && s.world) {
+      Render.frame(this.world, alpha, this.time);
+      UI.updateHud(this.sess, this.world);
+    } else {
+      Render.stars(this.time * 30, 0);
+    }
+    if (s.render) s.render.call(this, alpha);
+  },
+
+  newGame(level) {
+    this.sess = { score: 0, lives: CFG.LIVES, level, nextLife: CFG.EXTRA_LIFE_EVERY };
+    this.set('intro');
+  },
+
+  addScore(n) {
+    const s = this.sess;
+    s.score += n;
+    while (s.score >= s.nextLife) {
+      s.nextLife += CFG.EXTRA_LIFE_EVERY;
+      if (s.lives < CFG.MAX_LIVES) { s.lives++; Sfx.play('extra'); }
+    }
+  },
+
+  scores() { return Store.get('scores', DEFAULT_SCORES); },
+  qualifies() {
+    const list = this.scores();
+    return this.sess.score > 0 && (list.length < 8 || this.sess.score > list[list.length - 1].score);
+  },
+  afterGame() { this.set(this.qualifies() ? 'name' : 'scores'); },
+  saveScore(name) {
+    const list = this.scores().slice();
+    const entry = { name: name.trim() || 'ŚRUBKA', score: this.sess.score, level: this.sess.level + 1 };
+    list.push(entry);
+    list.sort((a, b) => b.score - a.score);
+    list.length = Math.min(list.length, 8);
+    Store.set('scores', list);
+    this.set('scores', { highlight: list.indexOf(entry) });
+  },
+};
+
+// ---------------- menu ----------------
+STATES.title = {
+  enter() {
+    this.world = null; Render.clearWorld(); UI.showHud(false);
+    this.m = UI.title();
+    Sfx.play('title');
+  },
+  update() {
+    const m = this.m;
+    if (Input.hit('up')) m.move(-1);
+    if (Input.hit('down')) m.move(1);
+    if (Input.any('start', 'jump')) {
+      Sfx.play('select');
+      if (m.sel === 0) this.newGame(0);
+      else this.set(['', 'levels', 'help', 'scores'][m.sel]);
+      return;
+    }
+    if (this.t > 25) this.set('scores', { attract: true });
+  },
+  render() {
+    const r = this.m.robot, t = this.time;
+    r.style.setProperty('--x', Math.round((t * 40) % 400) - 40);
+    r.style.setProperty('--f', Math.floor(t * 10) % 2 ? ROBOT_FRAMES.run0 : ROBOT_FRAMES.run1);
+  },
+};
+
+STATES.levels = {
+  enter() {
+    this.m = UI.levels(Store.get('unlocked', 1));
+  },
+  update() {
+    const m = this.m;
+    if (Input.hit('up')) m.move(-1);
+    if (Input.hit('down')) m.move(1);
+    if (Input.any('pause', 'back')) { this.set('title'); return; }
+    if (Input.any('start', 'jump')) {
+      Sfx.play('select');
+      if (m.sel === LEVELS.length) this.set('title'); else this.newGame(m.sel);
+    }
+  },
+};
+
+STATES.help = {
+  enter() { UI.help(); },
+  update() { if (this.t > 0.2 && Input.any('start', 'jump', 'pause', 'back', 'fire')) this.set('title'); },
+};
+
+STATES.scores = {
+  enter(arg = {}) { this.attract = !!arg.attract; UI.scores(this.scores(), arg.highlight); },
+  update() {
+    if ((this.t > 0.3 && Input.any('start', 'jump', 'pause', 'back', 'fire')) || this.t > (this.attract ? 10 : 30)) this.set('title');
+  },
+};
+
+// ---------------- gra ----------------
+STATES.intro = {
+  world: true,
+  enter() {
+    this.world = new World(this.sess.level);
+    Render.buildLevel(this.world);
+    UI.showHud(true);
+    this.blink = UI.intro(this.world.level);
+  },
+  update() {
+    this.blink.style.visibility = Math.floor(this.t * 2) % 2 ? 'hidden' : '';
+    if ((this.t > 0.4 && Input.any('jump', 'start', 'fire')) || this.t > 4) this.set('play');
+  },
+};
+
+STATES.play = {
+  world: true,
+  enter() { this.exitT = -1; },
+  update(dt) {
+    if (Input.hit('pause')) { this.set('pause'); return; }
+    const w = this.world;
+    w.update(dt, Input.player());
+    for (const e of w.events) {
+      switch (e.type) {
+        case 'sfx': Sfx.play(e.name); break;
+        case 'score': this.addScore(e.n); break;
+        case 'life': if (this.sess.lives < CFG.MAX_LIVES) this.sess.lives++; break;
+        case 'exit': this.exitT = 1.0; break;
+        case 'died':
+          this.sess.lives--;
+          if (this.sess.lives > 0) w.respawn(); else { this.set('gameover'); return; }
+          break;
+      }
+    }
+    w.events.length = 0;
+    if (this.exitT > 0 && (this.exitT -= dt) <= 0) this.set('tally');
+  },
+};
+
+STATES.pause = {
+  world: true,
+  enter() {
+    UI.pause();
+    if (this.world.player.thrusting) { this.world.player.thrusting = false; Sfx.jetOff(); }
+  },
+  update() {
+    if (this.t > 0.1 && Input.any('pause', 'start')) this.set('play');
+    else if (Input.hit('quit')) this.set('title');
+  },
+};
+
+STATES.tally = {
+  world: true,
+  enter() {
+    const w = this.world, s = this.sess;
+    Store.set('unlocked', Math.max(Store.get('unlocked', 1), Math.min(LEVELS.length, s.level + 2)));
+    UI.dim(true);
+    UI.panel(40, 34, 240, 124);
+    UI.center('POZIOM UKOŃCZONY!', 44, 'green', 2);
+    UI.text('ZNAJDŹKI', 64, 78, 'gray');
+    UI.text(`${w.treasure}/${w.totalTreasure}`, 200, 78, w.treasure === w.totalTreasure ? 'yellow' : 'white');
+    UI.text('BONUS ZA POZIOM', 64, 94, 'gray');
+    this.bonus = [{ n: CFG.LEVEL_BONUS * (s.level + 1), el: UI.text('0', 200, 94, 'white') }];
+    if (w.treasure === w.totalTreasure) {
+      UI.text('KOMPLET', 64, 110, 'gray');
+      this.bonus.push({ n: CFG.ALL_BONUS, el: UI.text('0', 200, 110, 'white') });
+    }
+    UI.text('PUNKTY', 64, 132, 'gray');
+    this.scoreEl = UI.text(String(s.score), 200, 132, 'yellow');
+    this.bonus.forEach(b => (b.shown = 0));
+    this.done = -1;
+  },
+  update(dt) {
+    const b = this.bonus.find(b => b.shown < b.n);
+    if (b && this.t > 0.6) {
+      const step = Math.min(b.n - b.shown, 50);
+      b.shown += step; this.addScore(step);
+      setText(b.el, String(b.shown));
+      setText(this.scoreEl, String(this.sess.score));
+      if (Math.floor(this.t * 30) % 2) Sfx.play('tick');
+    } else if (!b && this.done < 0) this.done = this.t;
+    if (this.done >= 0 && (this.t - this.done > 2.5 || Input.any('jump', 'start', 'fire'))) {
+      if (this.sess.level + 1 < LEVELS.length) { this.sess.level++; this.set('intro'); } else this.set('victory');
+    }
+  },
+};
+
+STATES.gameover = {
+  world: true,
+  enter() {
+    Sfx.jetOff();
+    UI.dim(true);
+    UI.center('KONIEC GRY', 76, 'red', 3);
+    Sfx.play('gameover');
+  },
+  update() {
+    if (this.t > 4 || (this.t > 1 && Input.any('jump', 'start', 'fire'))) this.afterGame();
+  },
+};
+
+STATES.victory = {
+  enter() {
+    this.world = null; Render.clearWorld(); UI.showHud(false);
+    UI.center('BRAWO!', 20, 'yellow', 3);
+    UI.center('ŚRUBKA URUCHOMIŁ MOSTEK KAPITAŃSKI.', 64, 'white');
+    UI.center('STACJA ORBITALNA ZNÓW DZIAŁA,', 78, 'white');
+    UI.center('A NASZ ROBOT LECI DO DOMU.', 92, 'white');
+    UI.center(`WYNIK: ${this.sess.score}`, 116, 'cyan', 2);
+    this.robot = UI.sprite('robot', 152, 146);
+    Sfx.play('victory');
+  },
+  update() { if (this.t > 2 && Input.any('jump', 'start', 'fire')) this.afterGame(); },
+  render() {
+    this.robot.style.setProperty('--f', Math.floor(this.time * 4) % 2 ? ROBOT_FRAMES.jump : ROBOT_FRAMES.idle);
+    this.robot.style.setProperty('--y', 146 - Math.abs(Math.sin(this.time * 6)) * 10);
+  },
+};
+
+STATES.name = {
+  enter() {
+    this.world = null; Render.clearWorld(); UI.showHud(false);
+    UI.center('NOWY REKORD!', 30, 'yellow', 2);
+    UI.center(`${this.sess.score} PUNKTÓW`, 62, 'white');
+    UI.center('WPISZ SWOJE IMIĘ:', 88, 'cyan');
+    this.nameEl = UI.text('', 100, 108, 'yellow', 2);
+    UI.center('ENTER – ZAPISZ', 160, 'dim');
+    this.name = '';
+    Input.textMode = true; Input.text.length = 0;
+  },
+  exit() { Input.textMode = false; },
+  update() {
+    for (const k of Input.text.splice(0)) {
+      if (k === 'Enter' || k === 'Escape') { this.saveScore(this.name); return; }
+      if (k === 'Backspace') this.name = this.name.slice(0, -1);
+      else if (/^[0-9A-ZĄĆĘŁŃÓŚŹŻ .-]$/i.test(k) && this.name.length < 10) this.name += k.toLocaleUpperCase('pl-PL');
+    }
+    const shown = this.name + (Math.floor(this.time * 3) % 2 ? '_' : ' ');
+    setText(this.nameEl, shown);
+    this.nameEl.style.setProperty('--x', Math.round((CFG.SCREEN_W - textWidth(this.name + '_', 2)) / 2));
+  },
+};
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+}
+
+// ---------------- start ----------------
+function boot() {
+  Gfx.build();
+  Render.init();
+  UI.init();
+  Input.init();
+  Sfx.muted = Store.get('muted', false);
+  addEventListener('blur', () => { if (Game.state === 'play') Game.set('pause'); });
+
+  const m = /poziom=(\d+)/.exec(location.hash);             // np. index.html#poziom=3
+  if (m) Game.newGame(Math.max(0, Math.min(LEVELS.length - 1, +m[1] - 1)));
+  else Game.set('title');
+
+  let last = performance.now(), acc = 0;
+  function loop(now) {
+    requestAnimationFrame(loop);
+    acc += Math.min(CFG.MAX_FRAME, Math.max(0, (now - last) / 1000));
+    last = now;
+    while (acc >= CFG.STEP) {
+      Input.beginStep();
+      Game.update(CFG.STEP);
+      acc -= CFG.STEP;
+    }
+    Game.render(acc / CFG.STEP);
+  }
+  requestAnimationFrame(loop);
+  window.Game = Game;                                       // do zabawy w konsoli przeglądarki
+}
+
+boot();
+</script>
+</body>
+</html>
