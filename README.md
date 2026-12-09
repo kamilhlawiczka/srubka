@@ -1,0 +1,135 @@
+# Śrubka – ta gra powstała przypadkiem, jako halucynacja AI.
+## Śrubka – platformówka w przeglądarce
+
+Mały robot Śrubka przywraca do działania stację orbitalną. Na każdym z 6 poziomów trzeba zdobyć kartę dostępu,
+która otwiera wyjście; po drodze są znajdźki, wrogowie, lasery, kwas i ruchome platformy.
+
+Gra jest napisana od zera w HTML, CSS i JavaScripcie: bez bibliotek, bez budowania i bez plików graficznych ani dźwiękowych.
+Kafelki i postacie to bloki `<div>`, grafikę rysuje kod przy starcie, a dźwięki są syntezowane przez Web Audio.
+Nie korzysta z niczego, co jest w `../orginal_game/` ani w `../src/`.
+
+## Uruchomienie
+
+Otwórz `index.html` w przeglądarce (Chrome, Firefox, Edge, Safari). Działa też bezpośrednio z dysku (`file://`),
+bo skrypty są zwykłymi plikami `<script>`, a nie modułami.
+
+Do testów: `index.html#poziom=4` od razu zaczyna grę na poziomie 4.
+
+## Sterowanie
+
+| Klawisz | Akcja |
+|---|---|
+| ← → (A D) | ruch |
+| Spacja, Z, ↑ | skok (dłużej wciśnięty = wyższy skok) |
+| ↑ ↓ (W S) | drabina |
+| ↓ + skok | zeskok z pomostu lub szczytu drabiny |
+| X, J, Ctrl | strzał (po zdobyciu blastera) |
+| C, K, Shift (przytrzymaj) | plecak odrzutowy (po zdobyciu plecaka) |
+| Esc, P | pauza (Q w pauzie – wyjście do menu) |
+| M / F | dźwięk / pełny ekran |
+
+Działa też pad (Gamepad API, standardowy układ): A – skok, X – strzał, B, RB lub RT – plecak, Start – pauza.
+
+## Zasady
+
+- Karta dostępu otwiera wyjście; bez niej drzwi są zamknięte.
+- Znajdźki: nakrętka 50, kryształ 100, chip 250, zębatka 500 punktów. Zebranie wszystkich na poziomie daje bonus.
+- Wrogowie (punkty / liczba trafień): pełzak 200 / 1, dron 300 / 2, działko 500 / 3. Działko strzela, gdy widzi robota.
+- Dodatkowe życie co 20 000 punktów i z zielonych baterii; najwyżej 9 żyć.
+- Punkty kontrolne (słupki z lampką, która po dotknięciu zmienia kolor na zielony) zapamiętują miejsce odrodzenia.
+- Kanistry paliwa odnawiają się po kilku sekundach.
+- Przejście poziomu odblokowuje następny w menu „Wybór poziomu”; 8 najlepszych wyników zapisuje się w przeglądarce
+  (`localStorage`, klucze `srubka.*`).
+
+## Jak to jest zrobione
+
+**Pętla ze stałym krokiem.** `requestAnimationFrame` mierzy czas klatki i dokłada go do akumulatora, a symulacja
+wykonuje tyle kroków po 1/60 s, ile się zmieści (`js/game.js`). Resztę akumulatora render wykorzystuje do interpolacji
+położeń, więc ruch jest płynny przy każdej częstotliwości odświeżania, a fizyka jest zawsze taka sama.
+
+**Mapa z kafelków.** Poziom to tablica napisów, gdzie jeden znak oznacza jedno pole 16×16 px (`js/levels.js`, legenda na początku pliku).
+`js/level.js` odpowiada na pytania „czy tu jest ściana / drabina / kolce” i dobiera odmianę kafelka do sąsiadów
+(maska 4-bitowa: góra, prawo, dół, lewo).
+
+**Kolizje z siatką.** Ruch jest rozdzielony na osie: najpierw X, potem Y. W każdej osi prostokąt gracza dosuwa się do
+pierwszego pełnego pola (`js/physics.js`). Pomosty i szczyty drabin są „jednostronne”, czyli blokują tylko wtedy,
+gdy w poprzednim kroku gracz był nad nimi.
+
+**Ruch gracza** (`js/entities.js`, parametry w `js/config.js`):
+- przyspieszanie i hamowanie zamiast stałej prędkości;
+- *coyote time*: skok jeszcze chwilę po zejściu z krawędzi;
+- bufor skoku: skok wciśnięty tuż przed lądowaniem;
+- skok o zmiennej wysokości;
+- drabiny, plecak z paliwem;
+- przenoszenie przez ruchome platformy.
+
+**Rysowanie blokami `<div>`.** Każdy kafelek, postać i znak napisu to `<div>` (litera to `<i>`) z tłem z arkusza grafiki.
+Położenie, klatkę i odmianę ustawiają zmienne CSS `--x --y --f --v`, a rozmiary liczy `calc()`.
+- **Skala:** `--s` to całkowita wielokrotność w pikselach urządzenia, z `image-rendering: pixelated`.
+- **Kamera:** przesuwa cały `#world` jednym `transform`.
+- **Animacje kafelków:** kwas, lasery i lampy animuje CSS po atrybutach `data-a2`/`data-a4` na `#world`, więc
+  w każdej klatce nie trzeba dotykać tysięcy kafelków.
+- **Obiekty ruchome:** tworzone są w DOM przy pierwszym pokazaniu, a usuwane, gdy znikną z gry (`js/render.js`).
+
+**Grafika w kodzie.**
+- `js/art.js`: ręcznie narysowane sprite'y jako napisy, w których jeden znak oznacza jeden kolor palety.
+- `js/art_proc.js`: kafelki generowane proceduralnie, font 5×7 z polskimi literami i logo.
+- `js/gfx.js`: zamienia arkusze na obrazy PNG (canvas → `data:` URL) i wstawia klasy CSS `.s-<nazwa>`.
+
+**Dźwięk** (`js/audio.js`): krótkie efekty z oscylatorów i filtrowanego szumu, bez plików audio.
+Zgodnie z zasadami przeglądarek dźwięk włącza się po pierwszym klawiszu lub kliknięciu.
+
+## Pliki
+
+```
+index.html        szkielet: #view (gwiazdy, #world), #hud, #overlay; skrypty w kolejności zależności
+style.css         skalowanie, warstwy, sprite'y, napisy, HUD
+js/config.js      wszystkie stałe: rozmiary, fizyka, punktacja
+js/art.js         paleta, klasa Pix, sprite'y rysowane ręcznie
+js/art_proc.js    kafelki proceduralne, font, logo
+js/levels.js      mapy 6 poziomów (do edycji w zwykłym edytorze)
+js/level.js       mapa poziomu: typy pól, autotiling
+js/physics.js     kolizje prostokąt–siatka
+js/entities.js    gracz, wrogowie, pociski, przedmioty, drzwi, lasery, platformy, efekty
+js/world.js       stan poziomu: aktualizacja, zbieranie, śmierć, kamera
+js/gfx.js         arkusze → CSS, napisy z fontu bitmapowego
+js/audio.js       efekty dźwiękowe (Web Audio)
+js/input.js       klawiatura i pad, buforowane na krok symulacji
+js/render.js      DOM: budowa poziomu, synchronizacja obiektów, kamera
+js/ui.js          menu, ekrany, HUD, zapis wyników
+js/game.js        stany gry i główna pętla
+dev/check.js      kontrola bez przeglądarki (opis niżej)
+dev/browser.mjs   testy w headless Chrome: klawisze, stan gry, zrzuty ekranu
+dev/scen/*.mjs    scenariusze testów w przeglądarce
+dev/preview.js    podgląd całej grafiki w PNG
+dev/load.js       wczytywanie skryptów gry w Node (vm) i prosty koder PNG
+```
+
+## Narzędzia deweloperskie (Node.js)
+
+```
+node dev/check.js                          # grafika, poziomy, osiągalność, test losowy, napisy; kod wyjścia 1 = błąd
+node dev/preview.js podglad.png 3          # wszystkie arkusze grafiki w skali 3
+node dev/browser.mjs dev/scen/przebieg.mjs # scenariusz w headless Chrome; zrzuty w dev/out/
+```
+
+`dev/check.js` dla każdego poziomu sprawdza, czy z miejsca startu da się dojść do karty, wyjścia i wszystkich znajdziek.
+Używa prawdziwej fizyki gracza (`Player` z gry), przeszukując ruchy: chód, skoki, drabina, zeskok, plecak.
+Ruchome platformy przybliża pomostami wzdłuż ich trasy.
+Potem każdy poziom przez 60 s dostaje losowe sterowanie, co ma wyłapać wyjątki. Na koniec sprawdza,
+czy każdy znak napisów ma glif w foncie.
+
+`dev/browser.mjs` uruchamia headless Chrome (wymaga `google-chrome` albo zmiennej `CHROME` oraz Node.js 22+)
+i wykonuje scenariusz przez Chrome DevTools Protocol. Scenariusz naciska klawisze, czyta stan gry (`window.Game`)
+i sprawdza warunki (`t.check`). Kod wyjścia 1 oznacza wyjątek w scenariuszu, błąd w konsoli strony albo niespełniony warunek. Scenariusze:
+
+| Plik | Co sprawdza |
+|---|---|
+| `l1_ruch.mjs` | bieg, skok, zbieranie, liczba kroków symulacji na sekundę |
+| `przebieg.mjs` | karta → drzwi → podsumowanie → poziom 2; śmierć i odrodzenie; koniec gry → wpis do rekordów |
+| `poziomy.mjs` | drabina, blaster, plecak, platformy, lasery, działka; pauza i menu |
+| `ekrany.mjs` | zrzuty ekranu tytułowego, sterowania i wstępów |
+
+Scenariusze teleportują robota w konkretne pola map, więc po zmianie poziomów trzeba poprawić w nich współrzędne.
+
+Po zmianie mapy w `js/levels.js` uruchom `node dev/check.js`.

@@ -1,0 +1,167 @@
+'use strict';
+/* Śrubka – pasek stanu i ekrany (menu, pomoc, wyniki…). Wszystko to zwykłe <div> w #hud i #overlay,
+   ustawiane w pikselach gry przez zmienne --x/--y. */
+
+const Store = {
+  get(k, def) {
+    try { const v = localStorage.getItem('srubka.' + k); return v === null ? def : JSON.parse(v); } catch (e) { return def; }
+  },
+  set(k, v) { try { localStorage.setItem('srubka.' + k, JSON.stringify(v)); } catch (e) { /* tryb prywatny itp. */ } },
+};
+
+const DEFAULT_SCORES = [
+  ['ZĘBATKA', 30000, 6], ['TRYBIK', 24000, 5], ['SPRĘŻYNA', 18000, 4], ['DIODA', 13000, 4],
+  ['NAKRĘTKA', 9000, 3], ['KÓŁKO', 6000, 2], ['TRANZYSTOR', 3500, 2], ['ŚRUBOKRĘT', 1500, 1],
+].map(([name, score, level]) => ({ name, score, level }));
+
+const UI = {
+  init() {
+    this.overlay = document.getElementById('overlay');
+    this.hudEl = document.getElementById('hud');
+    this.buildHud();
+  },
+
+  clear() { this.overlay.textContent = ''; this.overlay.className = ''; },
+  add(el) { this.overlay.appendChild(el); return el; },
+  text(str, x, y, color, zoom) { return this.add(makeText(str, x, y, color, zoom)); },
+  center(str, y, color, zoom) { return this.add(centerText(str, y, color, zoom)); },
+  dim(on = true) { this.overlay.classList.toggle('dim', on); },
+
+  panel(x, y, w, h) {
+    const el = document.createElement('div');
+    el.className = 'panel';
+    setVars(el, { '--x': x, '--y': y, '--pw': w, '--ph': h });
+    return this.add(el);
+  },
+
+  sprite(sheet, x, y, f, v) { return this.add(Gfx.sprite(sheet, x, y, f, v)); },
+
+  // Menu: lista napisów; wybrany jest żółty i ma strzałkę.
+  menu(items, y, step = 14) {
+    const m = { sel: 0, els: [], items };
+    const w = Math.max(...items.map(s => textWidth(s.label || s)));
+    const x = Math.round((CFG.SCREEN_W - w) / 2);
+    items.forEach((it, i) => m.els.push(this.text(it.label || it, x, y + i * step, it.disabled ? 'dim' : 'white')));
+    m.arrow = this.text('→', x - 12, y, 'yellow');
+    m.set = sel => {
+      m.sel = sel;
+      m.els.forEach((el, i) => el.className = 'txt c-' + (items[i].disabled ? 'dim' : i === sel ? 'yellow' : 'white'));
+      m.arrow.style.setProperty('--y', y + sel * step);
+    };
+    m.move = d => {
+      let s = m.sel;
+      do { s = (s + d + items.length) % items.length; } while (items[s].disabled && s !== m.sel);
+      if (s !== m.sel) { m.set(s); Sfx.play('menu'); }
+    };
+    m.set(0);
+    return m;
+  },
+
+  // ---------- pasek stanu ----------
+  buildHud() {
+    const h = this.hudEl;
+    const add = el => { h.appendChild(el); return el; };
+    add(Gfx.sprite('lifeIcon', 4, 4));
+    this.hLives = add(makeText('×3', 14, 3, 'white'));
+    add(makeText('PUNKTY', 36, 3, 'gray'));
+    this.hScore = add(makeText('000000', 78, 3, 'white'));
+    add(makeText('POZIOM', 126, 3, 'gray'));
+    this.hLevel = add(makeText('1', 168, 3, 'white'));
+    this.hKey = add(Gfx.sprite('i_key', 184, 0));
+    this.hGun = add(Gfx.sprite('i_blaster', 202, 0));
+    this.hJet = add(Gfx.sprite('i_jetpack', 220, 0));
+    this.hFuel = add(document.createElement('div'));
+    this.hFuel.className = 'fuel';
+    setVars(this.hFuel, { '--x': 240, '--y': 6 });
+    this.hFuel.innerHTML = '<div></div>';
+  },
+
+  showHud(on) { this.hudEl.style.visibility = on ? '' : 'hidden'; },
+
+  updateHud(sess, w) {
+    setText(this.hLives, '×' + sess.lives);
+    setText(this.hScore, String(sess.score).padStart(6, '0'));
+    setText(this.hLevel, String(sess.level + 1));
+    const p = w.player;
+    this.toggle(this.hKey, 'off', !p.hasKey);
+    this.toggle(this.hGun, 'gone', !p.hasGun);
+    this.toggle(this.hJet, 'gone', !p.hasJet);
+    this.toggle(this.hFuel, 'gone', !p.hasJet);
+    const fuel = Math.round((p.fuel / CFG.JET_FUEL) * 74);
+    if (this.hFuel._v !== fuel) {
+      this.hFuel._v = fuel;
+      this.hFuel.firstChild.style.setProperty('--fw', fuel);
+      this.toggle(this.hFuel, 'low', fuel < 18);
+    }
+  },
+  toggle(el, cls, on) { if (el.classList.contains(cls) !== on) el.classList.toggle(cls, on); },
+
+  // ---------- ekrany ----------
+  title() {
+    this.sprite('logo', Math.round((CFG.SCREEN_W - ART.sheets.logo.fw) / 2), 14);
+    this.center('PRZYGODA NA STACJI ORBITALNEJ', 70, 'cyan');
+    const m = this.menu(['NOWA GRA', 'WYBÓR POZIOMU', 'STEROWANIE', 'NAJLEPSZE WYNIKI'], 90, 12);
+    this.center('M – DŹWIĘK   F – PEŁNY EKRAN', 160, 'dim');
+    this.center('ENTER LUB SPACJA – WYBÓR', 172, 'dim');
+    m.robot = this.sprite('robot', -16, 142);
+    return m;
+  },
+
+  levels(unlocked) {
+    this.center('WYBÓR POZIOMU', 16, 'yellow', 2);
+    const items = LEVELS.map((l, i) => i < unlocked
+      ? { label: `${i + 1}. ${l.name}` } : { label: `${i + 1}. ??????`, disabled: true });
+    items.push({ label: 'POWRÓT' });
+    const m = this.menu(items, 52, 14);
+    this.center('NOWE POZIOMY ODBLOKOWUJESZ, PRZECHODZĄC GRĘ', 170, 'dim');
+    return m;
+  },
+
+  help() {
+    this.center('STEROWANIE', 6, 'yellow', 2);
+    const rows = [
+      ['← → A D', 'RUCH'], ['SPACJA Z ↑', 'SKOK'], ['↑ ↓', 'DRABINA'], ['↓ + SKOK', 'ZESKOK W DÓŁ'],
+      ['X CTRL', 'STRZAŁ'], ['C SHIFT', 'PLECAK'], ['ESC P', 'PAUZA'], ['M / F', 'DŹWIĘK / EKRAN'],
+    ];
+    rows.forEach(([k, d], i) => { this.text(k, 19, 34 + i * 13, 'cyan'); this.text(d, 87, 34 + i * 13, 'white'); });
+    const legend = [
+      ['i_key', 'KARTA DOSTĘPU'], ['i_nut', 'NAKRĘTKA 50'], ['i_crystal', 'KRYSZTAŁ 100'],
+      ['i_chip', 'CHIP 250'], ['i_gear', 'ZĘBATKA 500'], ['i_blaster', 'BLASTER'],
+      ['i_jetpack', 'PLECAK ODRZUTOWY'], ['i_fuel', 'PALIWO'], ['i_life', 'DODATKOWE ŻYCIE'],
+    ];
+    legend.forEach(([s, d], i) => { this.sprite(s, 187, 30 + i * 15); this.text(d, 205, 33 + i * 15, 'white'); });
+    this.center('DOWOLNY KLAWISZ – POWRÓT', 178, 'dim');
+  },
+
+  scores(list, highlight) {
+    this.center('NAJLEPSZE WYNIKI', 12, 'yellow', 2);
+    list.forEach((s, i) => {
+      const c = i === highlight ? 'yellow' : 'white';
+      const y = 46 + i * 14;
+      this.text(`${i + 1}.`, 52, y, 'gray');
+      this.text(s.name, 72, y, c);
+      this.text(String(s.score).padStart(6, ' '), 196, y, c);
+      this.text('POZ ' + s.level, 244, y, 'dim');
+    });
+    this.center('DOWOLNY KLAWISZ – POWRÓT', 172, 'dim');
+  },
+
+  intro(level) {
+    this.dim(true);
+    const hint = wrapText(level.hint, 216), extra = (hint.length - 1) * 11;
+    const y = 50 - Math.round(extra / 2);
+    this.panel(32, y, 256, 84 + extra);
+    this.center(`POZIOM ${level.index + 1}`, y + 10, 'yellow', 2);
+    this.center(level.name, y + 38, 'white');
+    hint.forEach((line, i) => this.center(line, y + 56 + i * 11, 'cyan'));
+    return this.center('NACIŚNIJ SKOK', y + 70 + extra, 'dim');
+  },
+
+  pause() {
+    this.dim(true);
+    this.panel(70, 60, 180, 68);
+    this.center('PAUZA', 70, 'yellow', 2);
+    this.center('ESC – GRAJ DALEJ', 98, 'white');
+    this.center('Q – WYJŚCIE DO MENU', 112, 'white');
+  },
+};

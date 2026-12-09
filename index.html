@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Śrubka – przygoda na stacji orbitalnej</title>
+<meta name="claude:search" content="Platformówka w stylu pikselowym: mały pomarańczowy robot zbiera znajdźki, zdobywa kartę dostępu i szuka wyjścia na sześciu poziomach stacji orbitalnej. Gracz biega, skacze, wspina się po drabinach, strzela z blastera i lata plecakiem odrzutowym, omijając kolce, kwas i lasery. Ciemne metalowe korytarze z gwiazdami za oknami, sterowanie klawiaturą lub padem, interfejs po polsku.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Cały obraz gry to elementy <div>. Nie ma tu <canvas> na ekranie:
+     canvas służy tylko raz, przy starcie, do zamiany grafiki pikselowej z kodu na obrazki PNG. -->
+<div id="screen">
+  <div id="view">
+    <div id="stars-far" class="stars s-starsFar"></div>
+    <div id="stars-near" class="stars s-starsNear"></div>
+    <div id="world"></div>
+  </div>
+  <div id="hud"></div>
+  <div id="overlay"></div>
+</div>
+<noscript>Ta gra potrzebuje JavaScriptu.</noscript>
+<!-- zwykłe skrypty (bez modułów), żeby gra działała także otwarta prosto z dysku (file://) -->
+<script src="js/config.js"></script>
+<script src="js/art.js"></script>
+<script src="js/art_proc.js"></script>
+<script src="js/levels.js"></script>
+<script src="js/level.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/entities.js"></script>
+<script src="js/world.js"></script>
+<script src="js/gfx.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/input.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

@@ -1,0 +1,122 @@
+/* Śrubka – wygląd.
+   --s = ile pikseli CSS przypada na jeden piksel gry (ustawia render.js przy zmianie okna).
+   Wszystkie rozmiary są w pikselach gry pomnożonych przez --s. */
+
+:root { --s: 3; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #05040b; }
+body { display: grid; place-items: center; }
+
+#screen {
+  position: relative; overflow: hidden;
+  width: calc(320px * var(--s)); height: calc(192px * var(--s));
+  background: #070812;
+}
+#view {
+  position: absolute; left: 0; top: calc(16px * var(--s)); overflow: hidden;
+  width: calc(320px * var(--s)); height: calc(176px * var(--s));
+  background: linear-gradient(#04040d, #0c0a22);
+}
+.stars {
+  position: absolute; inset: 0;
+  background-repeat: repeat;
+  background-size: calc(128px * var(--s)) calc(128px * var(--s));
+}
+#world {
+  position: absolute; left: 0; top: 0;
+  width: calc(var(--lw, 0) * 1px * var(--s)); height: calc(var(--lh, 0) * 1px * var(--s));
+  will-change: transform;
+}
+#hud {
+  position: absolute; left: 0; top: 0; z-index: 20;
+  width: calc(320px * var(--s)); height: calc(16px * var(--s));
+  background: #0f0e17;
+  box-shadow: inset 0 calc(-1px * var(--s)) 0 #3d3f5c;
+}
+#overlay { position: absolute; inset: 0; z-index: 30; pointer-events: none; }
+#overlay.dim { background: rgba(5, 4, 12, 0.55); }
+
+/* ---- sprite: jedna klatka z arkusza; --f = kolumna, --v = wiersz ---- */
+.spr, .beam, .bw, .stars, .ch {
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+.spr {
+  position: absolute;
+  left: calc(var(--x, 0) * 1px * var(--s)); top: calc(var(--y, 0) * 1px * var(--s));
+  width: calc(var(--w) * 1px * var(--s)); height: calc(var(--h) * 1px * var(--s));
+  background-repeat: no-repeat;
+  background-size: calc(var(--bw) * 1px * var(--s)) calc(var(--bh) * 1px * var(--s));
+  background-position: calc(var(--f, 0) * var(--w) * -1px * var(--s)) calc(var(--v, 0) * var(--h) * -1px * var(--s));
+}
+.tile { left: calc(var(--tx) * 16px * var(--s)); top: calc(var(--ty) * 16px * var(--s)); }
+.ent { will-change: transform; }
+.hit { filter: brightness(3) saturate(0); }
+
+/* wspólny zegar animacji: game ustawia data-a2 (0–1) i data-a4 (0–3) na #world */
+#world[data-a2="1"] .a2 { --f: 1; }
+#world[data-a4="1"] .a4 { --f: 1; }
+#world[data-a4="2"] .a4 { --f: 2; }
+#world[data-a4="3"] .a4 { --f: 3; }
+
+/* tylna ściana: jeden element na poziomy odcinek, tło powtarzane */
+.bw {
+  position: absolute; z-index: 0;
+  left: calc(var(--tx) * 16px * var(--s)); top: calc(var(--ty) * 16px * var(--s));
+  width: calc(var(--len) * 16px * var(--s)); height: calc(16px * var(--s));
+  background-repeat: repeat;
+  background-size: calc(32px * var(--s)) calc(32px * var(--s));
+  background-position: calc(var(--ox) * -1px * var(--s)) calc(var(--oy) * -1px * var(--s));
+}
+
+/* promień lasera: jeden wysoki element, wzór powtarzany w pionie */
+.beam {
+  position: absolute;
+  left: calc(var(--tx) * 16px * var(--s)); top: calc(var(--ty) * 16px * var(--s));
+  width: calc(16px * var(--s)); height: calc(var(--len) * 16px * var(--s));
+  background-repeat: repeat-y;
+  background-size: calc(32px * var(--s)) calc(16px * var(--s));
+  background-position: calc(var(--f, 0) * -16px * var(--s)) 0;
+}
+.beam.off { display: none; }
+
+/* gracz: kontener z warstwami (plecak, ciało, blaster, płomień) */
+.player { position: absolute; left: 0; top: 0; width: calc(16px * var(--s)); height: calc(16px * var(--s)); }
+.player > .spr { --f: 0; }
+.player > .flame { --x: 0; --y: 15; }
+
+.particle { position: absolute; left: 0; top: 0; width: calc(2px * var(--s)); height: calc(2px * var(--s)); }
+
+/* ---- napisy: jeden <i> na znak, klatka z arkusza czcionki ---- */
+.txt {
+  position: absolute; display: flex;
+  left: calc(var(--x, 0) * 1px * var(--s)); top: calc(var(--y, 0) * 1px * var(--s));
+}
+.txt .ch {
+  display: block; flex: none;
+  width: calc(6px * var(--z, 1) * var(--s)); height: calc(11px * var(--z, 1) * var(--s));
+  background-repeat: no-repeat;
+  background-size: calc(var(--bw) * 1px * var(--z, 1) * var(--s)) calc(11px * var(--z, 1) * var(--s));
+  background-position: calc(var(--f, 0) * -6px * var(--z, 1) * var(--s)) 0;
+}
+.popup { will-change: transform; }
+
+/* ---- pasek stanu i panele ---- */
+#hud .off { opacity: 0.25; filter: grayscale(1); }
+#hud .gone { display: none; }
+.fuel {
+  position: absolute;
+  left: calc(var(--x) * 1px * var(--s)); top: calc(var(--y) * 1px * var(--s));
+  width: calc(76px * var(--s)); height: calc(5px * var(--s));
+  background: #262335; border: calc(1px * var(--s)) solid #6b6f8e;
+}
+.fuel > div { width: calc(var(--fw, 74) * 1px * var(--s)); height: 100%; background: #ffd34d; }
+.fuel.low > div { background: #f0484f; }
+.panel {
+  position: absolute;
+  left: calc(var(--x) * 1px * var(--s)); top: calc(var(--y) * 1px * var(--s));
+  width: calc(var(--pw) * 1px * var(--s)); height: calc(var(--ph) * 1px * var(--s));
+  background: rgba(15, 14, 23, 0.92);
+  border: calc(2px * var(--s)) solid #3d3f5c;
+  box-shadow: 0 0 0 calc(1px * var(--s)) #0f0e17;
+}
