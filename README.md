@@ -1,4 +1,7 @@
 # Śrubka – ta gra powstała przypadkiem, jako halucynacja AI.
+
+> **Jak zagrać:** wystarczy jeden plik [`dist/srubka.html`](dist/srubka.html). Pobierz go i otwórz w przeglądarce.
+> Możesz też zagrać online: **https://kamilhlawiczka.github.io/srubka/**
 ## Śrubka – platformówka w przeglądarce
 
 Mały robot Śrubka przywraca do działania stację orbitalną. Na każdym z 6 poziomów trzeba zdobyć kartę dostępu,
