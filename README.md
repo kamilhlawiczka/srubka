@@ -16,7 +16,7 @@ Nie korzysta z niczego, co jest w `../orginal_game/` ani w `../src/`.
 Otwórz `index.html` w przeglądarce (Chrome, Firefox, Edge, Safari). Działa też bezpośrednio z dysku (`file://`),
 bo skrypty są zwykłymi plikami `<script>`, a nie modułami.
 
-Do testów: `index.html#poziom=4` od razu zaczyna grę na poziomie 4.
+Do testów: `index.html#poziom=4` od razu zaczyna grę na poziomie 4, a `index.html#pokaz=4` – pokaz bota na poziomie 4.
 
 ## Sterowanie
 
@@ -43,6 +43,13 @@ Działa też pad (Gamepad API, standardowy układ): A – skok, X – strzał, B
 - Kanistry paliwa odnawiają się po kilku sekundach.
 - Przejście poziomu odblokowuje następny w menu „Wybór poziomu”; 8 najlepszych wyników zapisuje się w przeglądarce
   (`localStorage`, klucze `srubka.*`).
+
+## Pokaz: bot przechodzi poziomy
+
+W menu wybierz **POKAZ: JAK PRZEJŚĆ** i poziom. Wszystkie poziomy są tu dostępne, także te jeszcze nieodblokowane.
+Robot przechodzi wybrany poziom sam, a potem kolejne. Pasek u dołu ekranu pokazuje klawisze, które bot właśnie wciska
+(← → ↑ ↓, SKOK, STRZAŁ, PLECAK), i jego bieżący cel: blaster, plecak, kartę albo wyjście.
+Pokaz kończy Esc, Q, Enter albo Backspace. Pokaz nie zapisuje wyników i nie odblokowuje poziomów.
 
 ## Jak to jest zrobione
 
@@ -79,6 +86,22 @@ Położenie, klatkę i odmianę ustawiają zmienne CSS `--x --y --f --v`, a rozm
 - `js/art_proc.js`: kafelki generowane proceduralnie, font 5×7 z polskimi literami i logo.
 - `js/gfx.js`: zamienia arkusze na obrazy PNG (canvas → `data:` URL) i wstawia klasy CSS `.s-<nazwa>`.
 
+**Bot** (`dev/bot.js`). Trasy pokazu liczy się zawczasu, w Node.js, a gra je tylko odtwarza (`js/demo.js`).
+Symulacja ma stały krok i nie używa losowości, więc te same klawisze zawsze dają ten sam przebieg.
+- Bot klonuje cały świat gry (gracza, wrogów, pociski, lasery, platformy) i sprawdza, co się stanie po wciśnięciu
+  danych klawiszy. Używa przy tym prawdziwego kodu gry (`World`, `Player`).
+- Poziom dzieli na etapy: najpierw potrzebny sprzęt (blaster, plecak), potem karta, na końcu wyjście.
+  Z blasterem w ręku dochodzą etapy „zniszcz działko” dla działek leżących po drodze, bo działko strzela robotowi
+  w plecy, gdy ten czeka np. na platformę. Każdy etap przeszukuje algorytmem A*. Jeden ruch to 8 kroków symulacji z jednym zestawem klawiszy: bieg, skok krótki
+  albo długi, drabina, zeskok, plecak, czekanie (także czekanie na platformę jako jeden długi ruch).
+  Strzał jest odruchem: bot strzela, gdy wróg jest przed nim na linii strzału.
+- Heurystyka to odległość do celu po siatce kafelków z przybliżoną fizyką: skok najwyżej 2 pola w górę, drabiny,
+  pomosty, jazda platformą, a z plecakiem lot w dowolną stronę.
+- Ruch, po którym robot ginie, odpada. Od dronów bot trzyma margines 1,5 px, bo ich falowanie liczy `Math.sin`,
+  a ta funkcja w różnych przeglądarkach może się różnić na ostatnim bicie.
+- Gotowe nagranie bot odtwarza jeszcze raz od startu poziomu, tak jak gra. Potem zapisuje je w `js/demo_data.js`
+  jako odcinki „klawisze × liczba kroków”.
+
 **Dźwięk** (`js/audio.js`): krótkie efekty z oscylatorów i filtrowanego szumu, bez plików audio.
 Zgodnie z zasadami przeglądarek dźwięk włącza się po pierwszym klawiszu lub kliknięciu.
 
@@ -99,9 +122,12 @@ js/gfx.js         arkusze → CSS, napisy z fontu bitmapowego
 js/audio.js       efekty dźwiękowe (Web Audio)
 js/input.js       klawiatura i pad, buforowane na krok symulacji
 js/render.js      DOM: budowa poziomu, synchronizacja obiektów, kamera
-js/ui.js          menu, ekrany, HUD, zapis wyników
+js/ui.js          menu, ekrany, HUD, zapis wyników, pasek pokazu
+js/demo.js        tryb pokazowy: format nagrań i odtwarzanie
+js/demo_data.js   nagrania bota dla każdego poziomu (plik generowany przez dev/bot.js)
 js/game.js        stany gry i główna pętla
 dev/check.js      kontrola bez przeglądarki (opis niżej)
+dev/bot.js        bot: liczy przejścia poziomów do pokazu
 dev/browser.mjs   testy w headless Chrome: klawisze, stan gry, zrzuty ekranu
 dev/scen/*.mjs    scenariusze testów w przeglądarce
 dev/preview.js    podgląd całej grafiki w PNG
@@ -114,13 +140,15 @@ dev/load.js       wczytywanie skryptów gry w Node (vm) i prosty koder PNG
 node dev/check.js                          # grafika, poziomy, osiągalność, test losowy, napisy; kod wyjścia 1 = błąd
 node dev/preview.js podglad.png 3          # wszystkie arkusze grafiki w skali 3
 node dev/browser.mjs dev/scen/przebieg.mjs # scenariusz w headless Chrome; zrzuty w dev/out/
+node dev/bot.js                            # nagrania pokazu dla wszystkich poziomów (kilka–kilkanaście minut)
+node dev/bot.js 4                          # tylko poziom 4 (pozostałe nagrania zostają)
 ```
 
 `dev/check.js` dla każdego poziomu sprawdza, czy z miejsca startu da się dojść do karty, wyjścia i wszystkich znajdziek.
 Używa prawdziwej fizyki gracza (`Player` z gry), przeszukując ruchy: chód, skoki, drabina, zeskok, plecak.
 Ruchome platformy przybliża pomostami wzdłuż ich trasy.
-Potem każdy poziom przez 60 s dostaje losowe sterowanie, co ma wyłapać wyjątki. Na koniec sprawdza,
-czy każdy znak napisów ma glif w foncie.
+Potem każdy poziom przez 60 s dostaje losowe sterowanie, co ma wyłapać wyjątki. Sprawdza też,
+czy nagranie bota, odtworzone od startu, kończy się w drzwiach. Na koniec sprawdza, czy każdy znak napisów ma glif w foncie.
 
 `dev/browser.mjs` uruchamia headless Chrome (wymaga `google-chrome` albo zmiennej `CHROME` oraz Node.js 22+)
 i wykonuje scenariusz przez Chrome DevTools Protocol. Scenariusz naciska klawisze, czyta stan gry (`window.Game`)
@@ -132,7 +160,9 @@ i sprawdza warunki (`t.check`). Kod wyjścia 1 oznacza wyjątek w scenariuszu, b
 | `przebieg.mjs` | karta → drzwi → podsumowanie → poziom 2; śmierć i odrodzenie; koniec gry → wpis do rekordów |
 | `poziomy.mjs` | drabina, blaster, plecak, platformy, lasery, działka; pauza i menu |
 | `ekrany.mjs` | zrzuty ekranu tytułowego, sterowania i wstępów |
+| `pokaz.mjs` | pokaz z menu: poziom 1 → podsumowanie → poziom 2, nic się nie zapisuje; każdy poziom z `#pokaz=N` dochodzi do wyjścia |
 
 Scenariusze teleportują robota w konkretne pola map, więc po zmianie poziomów trzeba poprawić w nich współrzędne.
 
-Po zmianie mapy w `js/levels.js` uruchom `node dev/check.js`.
+Po zmianie mapy w `js/levels.js` uruchom `node dev/check.js`. Jeśli zgłosi, że pokaz nie kończy się w drzwiach,
+policz nagranie tego poziomu od nowa: `node dev/bot.js N`. To samo po zmianie fizyki w `js/config.js` albo w `js/entities.js`.

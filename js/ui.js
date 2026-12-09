@@ -100,20 +100,20 @@ const UI = {
   title() {
     this.sprite('logo', Math.round((CFG.SCREEN_W - ART.sheets.logo.fw) / 2), 14);
     this.center('PRZYGODA NA STACJI ORBITALNEJ', 70, 'cyan');
-    const m = this.menu(['NOWA GRA', 'WYBÓR POZIOMU', 'STEROWANIE', 'NAJLEPSZE WYNIKI'], 90, 12);
+    const m = this.menu(['NOWA GRA', 'WYBÓR POZIOMU', 'POKAZ: JAK PRZEJŚĆ', 'STEROWANIE', 'NAJLEPSZE WYNIKI'], 86, 11);
     this.center('M – DŹWIĘK   F – PEŁNY EKRAN', 160, 'dim');
     this.center('ENTER LUB SPACJA – WYBÓR', 172, 'dim');
     m.robot = this.sprite('robot', -16, 142);
     return m;
   },
 
-  levels(unlocked) {
-    this.center('WYBÓR POZIOMU', 16, 'yellow', 2);
+  levels(unlocked, demo) {
+    this.center(demo ? 'POKAZ' : 'WYBÓR POZIOMU', 16, 'yellow', 2);
     const items = LEVELS.map((l, i) => i < unlocked
       ? { label: `${i + 1}. ${l.name}` } : { label: `${i + 1}. ??????`, disabled: true });
     items.push({ label: 'POWRÓT' });
     const m = this.menu(items, 52, 14);
-    this.center('NOWE POZIOMY ODBLOKOWUJESZ, PRZECHODZĄC GRĘ', 170, 'dim');
+    this.center(demo ? 'BOT PRZEJDZIE POZIOM I KOLEJNE' : 'NOWE POZIOMY ODBLOKOWUJESZ, PRZECHODZĄC GRĘ', 170, 'dim');
     return m;
   },
 
@@ -146,7 +146,7 @@ const UI = {
     this.center('DOWOLNY KLAWISZ – POWRÓT', 172, 'dim');
   },
 
-  intro(level) {
+  intro(level, demo) {
     this.dim(true);
     const hint = wrapText(level.hint, 216), extra = (hint.length - 1) * 11;
     const y = 50 - Math.round(extra / 2);
@@ -154,7 +154,36 @@ const UI = {
     this.center(`POZIOM ${level.index + 1}`, y + 10, 'yellow', 2);
     this.center(level.name, y + 38, 'white');
     hint.forEach((line, i) => this.center(line, y + 56 + i * 11, 'cyan'));
-    return this.center('NACIŚNIJ SKOK', y + 70 + extra, 'dim');
+    return this.center(demo ? 'POKAZ: GRA BOT' : 'NACIŚNIJ SKOK', y + 70 + extra, demo ? 'yellow' : 'dim');
+  },
+
+  // Pasek pokazu: u dołu klawisze, które bot właśnie trzyma, i jego cel; u góry – jak wyjść.
+  demoBar() {
+    const bar = document.createElement('div');
+    bar.className = 'demobar';
+    this.add(bar);
+    const label = 'POKAZ · ESC – KONIEC', lw = textWidth(label), lx = Math.round((CFG.SCREEN_W - lw) / 2);
+    this.panel(lx - 5, 18, lw + 10, 13).classList.add('thin');
+    this.text(label, lx, 19, 'gray');
+    const keys = [['left', '←', 3], ['right', '→', 11], ['up', '↑', 19], ['down', '↓', 27],
+      ['jump', 'SKOK', 39], ['fire', 'STRZAŁ', 69], ['jet', 'PLECAK', 111]];
+    return {
+      keys: keys.map(([k, label, x]) => ({ bit: DEMO_BIT[k], el: this.text(label, x, 180, 'dim'), lit: -1 })),
+      goal: this.text('', 0, 180, 'cyan'),
+    };
+  },
+
+  updateDemoBar(bar, bot, w, time) {
+    for (const k of bar.keys) {
+      if (bot.bits & k.bit) k.lit = time;
+      const on = k.lit >= 0 && time - k.lit < 0.12;       // krótkie wciśnięcia też mają być widoczne
+      if (k.on !== on) { k.on = on; k.el.className = 'txt c-' + (on ? 'yellow' : 'dim'); }
+    }
+    const goal = 'CEL: ' + Demo.goalName(Demo.goal(bot.goals, w));
+    if (bar.goal._text !== goal) {
+      setText(bar.goal, goal);
+      bar.goal.style.setProperty('--x', CFG.SCREEN_W - 3 - textWidth(goal));
+    }
   },
 
   pause() {

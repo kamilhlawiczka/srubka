@@ -35,8 +35,9 @@ const Game = {
     if (s.render) s.render.call(this, alpha);
   },
 
-  newGame(level) {
-    this.sess = { score: 0, lives: CFG.LIVES, level, nextLife: CFG.EXTRA_LIFE_EVERY };
+  // demo = tryb pokazowy: gra bot (js/demo.js), wyniki i odblokowane poziomy się nie zapisują
+  newGame(level, demo = false) {
+    this.sess = { score: 0, lives: CFG.LIVES, level, nextLife: CFG.EXTRA_LIFE_EVERY, demo };
     this.set('intro');
   },
 
@@ -54,7 +55,7 @@ const Game = {
     const list = this.scores();
     return this.sess.score > 0 && (list.length < 8 || this.sess.score > list[list.length - 1].score);
   },
-  afterGame() { this.set(this.qualifies() ? 'name' : 'scores'); },
+  afterGame() { this.set(this.sess.demo ? 'title' : this.qualifies() ? 'name' : 'scores'); },
   saveScore(name) {
     const list = this.scores().slice();
     const entry = { name: name.trim() || 'ŚRUBKA', score: this.sess.score, level: this.sess.level + 1 };
@@ -80,7 +81,8 @@ STATES.title = {
     if (Input.any('start', 'jump')) {
       Sfx.play('select');
       if (m.sel === 0) this.newGame(0);
-      else this.set(['', 'levels', 'help', 'scores'][m.sel]);
+      else if (m.sel === 2) this.set('levels', { demo: true });
+      else this.set(['', 'levels', '', 'help', 'scores'][m.sel]);
       return;
     }
     if (this.t > 25) this.set('scores', { attract: true });
@@ -92,9 +94,11 @@ STATES.title = {
   },
 };
 
+// Wybór poziomu; z { demo: true } – wybór poziomu do pokazu (wszystkie dostępne).
 STATES.levels = {
-  enter() {
-    this.m = UI.levels(Store.get('unlocked', 1));
+  enter(arg = {}) {
+    this.demoMenu = !!arg.demo;
+    this.m = UI.levels(this.demoMenu ? LEVELS.length : Store.get('unlocked', 1), this.demoMenu);
   },
   update() {
     const m = this.m;
@@ -103,7 +107,7 @@ STATES.levels = {
     if (Input.any('pause', 'back')) { this.set('title'); return; }
     if (Input.any('start', 'jump')) {
       Sfx.play('select');
-      if (m.sel === LEVELS.length) this.set('title'); else this.newGame(m.sel);
+      if (m.sel === LEVELS.length) this.set('title'); else this.newGame(m.sel, this.demoMenu);
     }
   },
 };
@@ -125,23 +129,29 @@ STATES.intro = {
   world: true,
   enter() {
     this.world = new World(this.sess.level);
+    this.exitT = -1;
+    this.bot = this.sess.demo ? Demo.player(this.sess.level) : null;
     Render.buildLevel(this.world);
     UI.showHud(true);
-    this.blink = UI.intro(this.world.level);
+    this.blink = UI.intro(this.world.level, this.sess.demo);
   },
   update() {
     this.blink.style.visibility = Math.floor(this.t * 2) % 2 ? 'hidden' : '';
-    if ((this.t > 0.4 && Input.any('jump', 'start', 'fire')) || this.t > 4) this.set('play');
+    if (this.sess.demo && this.t > 0.2 && Input.any('pause', 'quit', 'back')) { this.set('title'); return; }
+    if ((this.t > 0.4 && Input.any('jump', 'start', 'fire')) || this.t > (this.sess.demo ? 3 : 4)) this.set('play');
   },
 };
 
+// Gra. W pokazie klawisze bierzemy z nagrania bota, a Esc / Q / Enter kończy pokaz.
 STATES.play = {
   world: true,
-  enter() { this.exitT = -1; },
+  enter() { if (this.sess.demo) this.botBar = UI.demoBar(); },
   update(dt) {
+    const demo = this.sess.demo;
+    if (demo && Input.any('pause', 'quit', 'back', 'start')) { this.set('title'); return; }
     if (Input.hit('pause')) { this.set('pause'); return; }
     const w = this.world;
-    w.update(dt, Input.player());
+    w.update(dt, demo ? this.bot.next() : Input.player());
     for (const e of w.events) {
       switch (e.type) {
         case 'sfx': Sfx.play(e.name); break;
@@ -149,6 +159,7 @@ STATES.play = {
         case 'life': if (this.sess.lives < CFG.MAX_LIVES) this.sess.lives++; break;
         case 'exit': this.exitT = 1.0; break;
         case 'died':
+          if (demo) { this.set('title'); return; }          // nagranie nie pasuje do poziomu (zmieniona mapa?)
           this.sess.lives--;
           if (this.sess.lives > 0) w.respawn(); else { this.set('gameover'); return; }
           break;
@@ -157,6 +168,7 @@ STATES.play = {
     w.events.length = 0;
     if (this.exitT > 0 && (this.exitT -= dt) <= 0) this.set('tally');
   },
+  render() { if (this.sess.demo) UI.updateDemoBar(this.botBar, this.bot, this.world, this.time); },
 };
 
 STATES.pause = {
@@ -175,7 +187,7 @@ STATES.tally = {
   world: true,
   enter() {
     const w = this.world, s = this.sess;
-    Store.set('unlocked', Math.max(Store.get('unlocked', 1), Math.min(LEVELS.length, s.level + 2)));
+    if (!s.demo) Store.set('unlocked', Math.max(Store.get('unlocked', 1), Math.min(LEVELS.length, s.level + 2)));
     UI.dim(true);
     UI.panel(40, 34, 240, 124);
     UI.center('POZIOM UKOŃCZONY!', 44, 'green', 2);
@@ -276,8 +288,8 @@ function boot() {
   Sfx.muted = Store.get('muted', false);
   addEventListener('blur', () => { if (Game.state === 'play') Game.set('pause'); });
 
-  const m = /poziom=(\d+)/.exec(location.hash);             // np. index.html#poziom=3
-  if (m) Game.newGame(Math.max(0, Math.min(LEVELS.length - 1, +m[1] - 1)));
+  const m = /(poziom|pokaz)=(\d+)/.exec(location.hash);    // np. index.html#poziom=3, index.html#pokaz=3
+  if (m) Game.newGame(Math.max(0, Math.min(LEVELS.length - 1, +m[2] - 1)), m[1] === 'pokaz');
   else Game.set('title');
 
   let last = performance.now(), acc = 0;

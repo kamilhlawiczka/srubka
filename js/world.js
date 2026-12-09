@@ -141,7 +141,8 @@ class World {
       }
     }
     const d = this.door;
-    if (d && d.state === 'open' && pl.onGround && Math.abs(pl.cx - d.cx) < 6 && pl.y + pl.h > d.y + 20) {
+    // wejście w drzwi: robot stoi na ich progu (nie piętro niżej, pod drzwiami)
+    if (d && d.state === 'open' && pl.onGround && Math.abs(pl.cx - d.cx) < 6 && Math.abs(pl.y + pl.h - (d.y + d.h)) < 1) {
       this.finished = true; pl.visible = false; pl.thrustOff(this);
       this.sfx('exit'); this.emit('exit');
     }

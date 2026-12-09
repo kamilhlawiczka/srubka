@@ -120,6 +120,13 @@ body { display: grid; place-items: center; }
 }
 .fuel > div { width: calc(var(--fw, 74) * 1px * var(--s)); height: 100%; background: #ffd34d; }
 .fuel.low > div { background: #f0484f; }
+/* pasek trybu pokazowego u dołu ekranu */
+.demobar {
+  position: absolute; left: 0; top: calc(178px * var(--s));
+  width: calc(320px * var(--s)); height: calc(14px * var(--s));
+  background: rgba(15, 14, 23, 0.88);
+  box-shadow: inset 0 calc(1px * var(--s)) 0 #3d3f5c;
+}
 .panel {
   position: absolute;
   left: calc(var(--x) * 1px * var(--s)); top: calc(var(--y) * 1px * var(--s));
@@ -128,6 +135,7 @@ body { display: grid; place-items: center; }
   border: calc(2px * var(--s)) solid #3d3f5c;
   box-shadow: 0 0 0 calc(1px * var(--s)) #0f0e17;
 }
+.panel.thin { border-width: calc(1px * var(--s)); }
 </style>
 </head>
 <body>
@@ -1216,7 +1224,7 @@ const LEVELS = [
       '#...........wwwwww............wwwwwwww.........................#',
       '#....................**.....&k.................................#',
       '#...................####...####................................#',
-      '#...C.....X...t.....####^^^####...o.o.o.........^^^.....t....E.#',
+      '#...C.....X...t.....####^^^####...o.o.o..........^^.....t....E.#',
       '##H#######################################!####!####!###########',
       '#.H............................................................#',
       '#.H.......................:....d....:..........................#',
@@ -2007,7 +2015,8 @@ class World {
       }
     }
     const d = this.door;
-    if (d && d.state === 'open' && pl.onGround && Math.abs(pl.cx - d.cx) < 6 && pl.y + pl.h > d.y + 20) {
+    // wejście w drzwi: robot stoi na ich progu (nie piętro niżej, pod drzwiami)
+    if (d && d.state === 'open' && pl.onGround && Math.abs(pl.cx - d.cx) < 6 && Math.abs(pl.y + pl.h - (d.y + d.h)) < 1) {
       this.finished = true; pl.visible = false; pl.thrustOff(this);
       this.sfx('exit'); this.emit('exit');
     }
@@ -2702,20 +2711,20 @@ const UI = {
   title() {
     this.sprite('logo', Math.round((CFG.SCREEN_W - ART.sheets.logo.fw) / 2), 14);
     this.center('PRZYGODA NA STACJI ORBITALNEJ', 70, 'cyan');
-    const m = this.menu(['NOWA GRA', 'WYBÓR POZIOMU', 'STEROWANIE', 'NAJLEPSZE WYNIKI'], 90, 12);
+    const m = this.menu(['NOWA GRA', 'WYBÓR POZIOMU', 'POKAZ: JAK PRZEJŚĆ', 'STEROWANIE', 'NAJLEPSZE WYNIKI'], 86, 11);
     this.center('M – DŹWIĘK   F – PEŁNY EKRAN', 160, 'dim');
     this.center('ENTER LUB SPACJA – WYBÓR', 172, 'dim');
     m.robot = this.sprite('robot', -16, 142);
     return m;
   },
 
-  levels(unlocked) {
-    this.center('WYBÓR POZIOMU', 16, 'yellow', 2);
+  levels(unlocked, demo) {
+    this.center(demo ? 'POKAZ' : 'WYBÓR POZIOMU', 16, 'yellow', 2);
     const items = LEVELS.map((l, i) => i < unlocked
       ? { label: `${i + 1}. ${l.name}` } : { label: `${i + 1}. ??????`, disabled: true });
     items.push({ label: 'POWRÓT' });
     const m = this.menu(items, 52, 14);
-    this.center('NOWE POZIOMY ODBLOKOWUJESZ, PRZECHODZĄC GRĘ', 170, 'dim');
+    this.center(demo ? 'BOT PRZEJDZIE POZIOM I KOLEJNE' : 'NOWE POZIOMY ODBLOKOWUJESZ, PRZECHODZĄC GRĘ', 170, 'dim');
     return m;
   },
 
@@ -2748,7 +2757,7 @@ const UI = {
     this.center('DOWOLNY KLAWISZ – POWRÓT', 172, 'dim');
   },
 
-  intro(level) {
+  intro(level, demo) {
     this.dim(true);
     const hint = wrapText(level.hint, 216), extra = (hint.length - 1) * 11;
     const y = 50 - Math.round(extra / 2);
@@ -2756,7 +2765,36 @@ const UI = {
     this.center(`POZIOM ${level.index + 1}`, y + 10, 'yellow', 2);
     this.center(level.name, y + 38, 'white');
     hint.forEach((line, i) => this.center(line, y + 56 + i * 11, 'cyan'));
-    return this.center('NACIŚNIJ SKOK', y + 70 + extra, 'dim');
+    return this.center(demo ? 'POKAZ: GRA BOT' : 'NACIŚNIJ SKOK', y + 70 + extra, demo ? 'yellow' : 'dim');
+  },
+
+  // Pasek pokazu: u dołu klawisze, które bot właśnie trzyma, i jego cel; u góry – jak wyjść.
+  demoBar() {
+    const bar = document.createElement('div');
+    bar.className = 'demobar';
+    this.add(bar);
+    const label = 'POKAZ · ESC – KONIEC', lw = textWidth(label), lx = Math.round((CFG.SCREEN_W - lw) / 2);
+    this.panel(lx - 5, 18, lw + 10, 13).classList.add('thin');
+    this.text(label, lx, 19, 'gray');
+    const keys = [['left', '←', 3], ['right', '→', 11], ['up', '↑', 19], ['down', '↓', 27],
+      ['jump', 'SKOK', 39], ['fire', 'STRZAŁ', 69], ['jet', 'PLECAK', 111]];
+    return {
+      keys: keys.map(([k, label, x]) => ({ bit: DEMO_BIT[k], el: this.text(label, x, 180, 'dim'), lit: -1 })),
+      goal: this.text('', 0, 180, 'cyan'),
+    };
+  },
+
+  updateDemoBar(bar, bot, w, time) {
+    for (const k of bar.keys) {
+      if (bot.bits & k.bit) k.lit = time;
+      const on = k.lit >= 0 && time - k.lit < 0.12;       // krótkie wciśnięcia też mają być widoczne
+      if (k.on !== on) { k.on = on; k.el.className = 'txt c-' + (on ? 'yellow' : 'dim'); }
+    }
+    const goal = 'CEL: ' + Demo.goalName(Demo.goal(bot.goals, w));
+    if (bar.goal._text !== goal) {
+      setText(bar.goal, goal);
+      bar.goal.style.setProperty('--x', CFG.SCREEN_W - 3 - textWidth(goal));
+    }
   },
 
   pause() {
@@ -2767,6 +2805,142 @@ const UI = {
     this.center('Q – WYJŚCIE DO MENU', 112, 'white');
   },
 };
+</script>
+<script>/* js/demo_data.js */
+'use strict';
+/* Śrubka – nagrania trybu pokazowego. PLIK GENEROWANY: node dev/bot.js (opis formatu w js/demo.js). */
+
+const DEMO_RUNS = [
+  // 1. ŚLUZA WEJŚCIOWA: 10.2 s
+  { goals: ["key", "door"], runs: [
+    5122, 1042, 1040, 1042, 1024, 1026, 1040, 1042, 2048, 1042, 1024, 6146, 1042, 6146, 1024, 1042,
+    1026, 1024, 3074, 2066, 1026, 1024, 1026, 1042, 1040, 2050, 1042, 1040, 2050, 1040, 1042, 1024,
+    7810, 402, 642, 1024, 2050, 1024, 1026, 1024, 10242, 128,
+  ] },
+  // 2. MAGAZYN: 16.9 s
+  { goals: ["blaster", "key", "door"], runs: [
+    1026, 1042, 1040, 1042, 1026, 1025, 1040, 1042, 1024, 2052, 1041, 2052, 1041, 2052, 1042, 4098,
+    128, 2050, 402, 642, 1024, 514, 546, 306, 146, 642, 1024, 514, 1314, 11522, 402, 642,
+    1024, 19458, 1024, 5378, 7458, 7682, 2066, 1024, 2050, 1040, 1042, 1028, 1041, 2052, 1041, 2052,
+    1041, 2052, 1041, 2052, 4866, 1024, 5121, 4104, 2050, 3072, 2946,
+  ] },
+  // 3. HANGAR: 14.6 s
+  { goals: ["blaster", "jetpack", "key", "door"], runs: [
+    1024, 7682, 2064, 1728, 480, 866, 322, 1024, 1090, 1088, 1026, 3136, 1090, 1026, 1090, 1026,
+    1024, 2114, 1088, 1026, 1090, 1024, 1090, 1088, 1026, 1024, 1090, 1088, 1090, 1026, 1024, 2114,
+    1088, 2050, 1088, 1090, 1088, 1026, 1024, 12674, 2048, 386, 546, 2178, 402, 1666, 2114, 1026,
+    2114, 1026, 2114, 2690, 4898, 24194, 256,
+  ] },
+  // 4. REAKTOR: 27.6 s
+  { goals: ["blaster", "turret@5,26", "key", "door"], runs: [
+    2050, 256, 4098, 401, 641, 1024, 5122, 402, 642, 1024, 1025, 1024, 1025, 1026, 401, 641,
+    1026, 1025, 402, 642, 1025, 1026, 1040, 1024, 2050, 1042, 1025, 1026, 1025, 1042, 1025, 1026,
+    1025, 1042, 1025, 1026, 1025, 8194, 1042, 1040, 2050, 1024, 1040, 1042, 1040, 1026, 2052, 1041,
+    2052, 1041, 2052, 1041, 2052, 2049, 1041, 1025, 1024, 1025, 2065, 5121, 2065, 3073, 3089, 2305,
+    801, 305, 785, 2049, 384, 672, 305, 145, 1665, 386, 162, 1024, 1041, 1040, 1025, 2052,
+    1041, 2052, 1041, 2052, 1042, 4098, 1042, 2048, 1026, 1040, 1042, 1024, 4098, 402, 7810, 402,
+    1666, 1024, 1026, 402, 642, 1024, 1025, 1042, 1040, 1025, 1024, 1026, 401, 641, 1026, 1025,
+    402, 642, 1025, 3458, 2066, 1026, 2052, 1041, 2052, 1041, 2052, 529, 561, 801, 8449, 1024,
+    1026, 1025, 402, 642, 26625, 128,
+  ] },
+  // 5. KANAŁY CHŁODZENIA: 12.7 s
+  { goals: ["jetpack", "blaster", "key", "door"], runs: [
+    3586, 1090, 3074, 1090, 4098, 2048, 2050, 1024, 1089, 3138, 1088, 2114, 1088, 3138, 1088, 1090,
+    1088, 3138, 1088, 4162, 1026, 1090, 1088, 1090, 1026, 1090, 3074, 1040, 1042, 1040, 2050, 1042,
+    1040, 2050, 1041, 1040, 1026, 1025, 2065, 3138, 1089, 2112, 1058, 1056, 1698, 2434, 402, 642,
+    1024, 1794, 1090, 5122, 402, 642, 1024, 1026, 4096, 2946,
+  ] },
+  // 6. MOSTEK KAPITAŃSKI: 48.6 s
+  { goals: ["blaster", "turret@20,20", "turret@14,6", "key", "turret@56,6", "door"], runs: [
+    2050, 256, 2050, 402, 1666, 1024, 4098, 2066, 4098, 1042, 1040, 2050, 256, 800, 306, 786,
+    1026, 1408, 1952, 5122, 1040, 1042, 2049, 1026, 56320, 1042, 1040, 1026, 1024, 1042, 1568, 1536,
+    914, 1202, 1041, 2048, 402, 642, 1025, 1024, 914, 178, 816, 1296, 1025, 1024, 1042, 1024,
+    1025, 1024, 402, 642, 1025, 1024, 1042, 1024, 1025, 1024, 1042, 1024, 1025, 2048, 402, 642,
+    2049, 1024, 1026, 1040, 1026, 1024, 9090, 5154, 10370, 1042, 1040, 1042, 1024, 1026, 1042, 1040,
+    1028, 1041, 2052, 1041, 2052, 30721, 2065, 1025, 2048, 1040, 1041, 1024, 3073, 1040, 1025, 1024,
+    4097, 1041, 1025, 1024, 1281, 4513, 19841, 1041, 1040, 3073, 1040, 1041, 1028, 1041, 2052, 1041,
+    2052, 9218, 3090, 1026, 1025, 306, 786, 2432, 672, 306, 786, 1024, 1026, 385, 161, 1026,
+    2066, 1024, 1026, 1024, 1040, 1042, 6146, 2066, 1024, 7938, 1024, 9218, 1025, 402, 4738, 1042,
+    1025, 1026, 384, 672, 304, 784, 1041, 2050, 256, 800, 1025, 306, 146, 1666, 1025, 306,
+    786, 1026, 640, 4098, 1042, 1040, 15362, 256,
+  ] },
+];
+</script>
+<script>/* js/demo.js */
+'use strict';
+/* Śrubka – tryb pokazowy: bot przechodzi poziomy, a gra pokazuje, które klawisze wciska.
+   Trasy wylicza zawczasu dev/bot.js (przeszukiwanie A* na prawdziwej fizyce gry) i zapisuje w js/demo_data.js
+   jako nagrania klawiszy: jeden zestaw wciśniętych klawiszy na każdy krok symulacji.
+   Symulacja ma stały krok i nie korzysta z losowości, więc te same klawisze dają ten sam przebieg.
+
+   Nagranie to tablica liczb; każda opisuje odcinek kroków z tymi samymi klawiszami: bity + 128 × liczba kroków.
+   Bity (kolejność DEMO_KEYS): 1 lewo, 2 prawo, 4 góra, 8 dół, 16 skok, 32 strzał, 64 plecak.
+   „Wciśnięcie” skoku i ↑ (jumpPressed, upPressed) to zmiana z puszczonego na trzymany – jak na klawiaturze. */
+
+const DEMO_KEYS = ['left', 'right', 'up', 'down', 'jump', 'fire', 'jet'];
+const DEMO_BIT = Object.fromEntries(DEMO_KEYS.map((k, i) => [k, 1 << i]));
+
+const Demo = {
+  input(bits, prev) {
+    const inp = {};
+    for (const k of DEMO_KEYS) inp[k] = (bits & DEMO_BIT[k]) !== 0;
+    inp.jumpPressed = inp.jump && !(prev & DEMO_BIT.jump);
+    inp.upPressed = inp.up && !(prev & DEMO_BIT.up);
+    return inp;
+  },
+
+  encode(frames) {
+    const runs = [];
+    for (let i = 0; i < frames.length;) {
+      let n = 1;
+      while (i + n < frames.length && frames[i + n] === frames[i]) n++;
+      runs.push(frames[i] + 128 * n);
+      i += n;
+    }
+    return runs;
+  },
+
+  decode(runs) {
+    const out = [];
+    for (const r of runs) for (let n = Math.floor(r / 128); n > 0; n--) out.push(r % 128);
+    return Uint8Array.from(out);
+  },
+
+  // Odtwarzacz nagrania jednego poziomu. next() oddaje wejście na kolejny krok; po końcu nagrania – nic nie wciska.
+  player(levelIndex) {
+    const rec = typeof DEMO_RUNS !== 'undefined' && DEMO_RUNS[levelIndex];
+    return {
+      frames: rec ? this.decode(rec.runs) : new Uint8Array(0),
+      goals: rec ? rec.goals : ['key', 'door'],
+      i: 0, prev: 0, bits: 0,
+      next() {
+        this.bits = this.i < this.frames.length ? this.frames[this.i] : 0;
+        this.i++;
+        const inp = Demo.input(this.bits, this.prev);
+        this.prev = this.bits;
+        return inp;
+      },
+    };
+  },
+
+  // Cel, do którego bot teraz zmierza (kolejność z nagrania): pierwszy jeszcze nieosiągnięty.
+  // 'turret@x,y' = zniszczyć działko stojące w polu (x, y).
+  goal(goals, w) {
+    const p = w.player;
+    const done = g => {
+      if (g.startsWith('turret@')) {
+        const [tx, ty] = g.slice(7).split(',').map(Number);
+        return !w.enemies.some(e => e instanceof Turret && Math.floor(e.x / 16) === tx && Math.floor(e.y / 16) === ty);
+      }
+      return { blaster: p.hasGun, jetpack: p.hasJet, key: p.hasKey, door: w.finished }[g];
+    };
+    return goals.find(g => !done(g)) || 'door';
+  },
+
+  goalName(goal) { return DEMO_GOAL_NAMES[goal.split('@')[0]]; },
+};
+
+const DEMO_GOAL_NAMES = { blaster: 'BLASTER', jetpack: 'PLECAK', key: 'KARTA DOSTĘPU', door: 'WYJŚCIE', turret: 'DZIAŁKO' };
 </script>
 <script>/* js/game.js */
 'use strict';
@@ -2806,8 +2980,9 @@ const Game = {
     if (s.render) s.render.call(this, alpha);
   },
 
-  newGame(level) {
-    this.sess = { score: 0, lives: CFG.LIVES, level, nextLife: CFG.EXTRA_LIFE_EVERY };
+  // demo = tryb pokazowy: gra bot (js/demo.js), wyniki i odblokowane poziomy się nie zapisują
+  newGame(level, demo = false) {
+    this.sess = { score: 0, lives: CFG.LIVES, level, nextLife: CFG.EXTRA_LIFE_EVERY, demo };
     this.set('intro');
   },
 
@@ -2825,7 +3000,7 @@ const Game = {
     const list = this.scores();
     return this.sess.score > 0 && (list.length < 8 || this.sess.score > list[list.length - 1].score);
   },
-  afterGame() { this.set(this.qualifies() ? 'name' : 'scores'); },
+  afterGame() { this.set(this.sess.demo ? 'title' : this.qualifies() ? 'name' : 'scores'); },
   saveScore(name) {
     const list = this.scores().slice();
     const entry = { name: name.trim() || 'ŚRUBKA', score: this.sess.score, level: this.sess.level + 1 };
@@ -2851,7 +3026,8 @@ STATES.title = {
     if (Input.any('start', 'jump')) {
       Sfx.play('select');
       if (m.sel === 0) this.newGame(0);
-      else this.set(['', 'levels', 'help', 'scores'][m.sel]);
+      else if (m.sel === 2) this.set('levels', { demo: true });
+      else this.set(['', 'levels', '', 'help', 'scores'][m.sel]);
       return;
     }
     if (this.t > 25) this.set('scores', { attract: true });
@@ -2863,9 +3039,11 @@ STATES.title = {
   },
 };
 
+// Wybór poziomu; z { demo: true } – wybór poziomu do pokazu (wszystkie dostępne).
 STATES.levels = {
-  enter() {
-    this.m = UI.levels(Store.get('unlocked', 1));
+  enter(arg = {}) {
+    this.demoMenu = !!arg.demo;
+    this.m = UI.levels(this.demoMenu ? LEVELS.length : Store.get('unlocked', 1), this.demoMenu);
   },
   update() {
     const m = this.m;
@@ -2874,7 +3052,7 @@ STATES.levels = {
     if (Input.any('pause', 'back')) { this.set('title'); return; }
     if (Input.any('start', 'jump')) {
       Sfx.play('select');
-      if (m.sel === LEVELS.length) this.set('title'); else this.newGame(m.sel);
+      if (m.sel === LEVELS.length) this.set('title'); else this.newGame(m.sel, this.demoMenu);
     }
   },
 };
@@ -2896,23 +3074,29 @@ STATES.intro = {
   world: true,
   enter() {
     this.world = new World(this.sess.level);
+    this.exitT = -1;
+    this.bot = this.sess.demo ? Demo.player(this.sess.level) : null;
     Render.buildLevel(this.world);
     UI.showHud(true);
-    this.blink = UI.intro(this.world.level);
+    this.blink = UI.intro(this.world.level, this.sess.demo);
   },
   update() {
     this.blink.style.visibility = Math.floor(this.t * 2) % 2 ? 'hidden' : '';
-    if ((this.t > 0.4 && Input.any('jump', 'start', 'fire')) || this.t > 4) this.set('play');
+    if (this.sess.demo && this.t > 0.2 && Input.any('pause', 'quit', 'back')) { this.set('title'); return; }
+    if ((this.t > 0.4 && Input.any('jump', 'start', 'fire')) || this.t > (this.sess.demo ? 3 : 4)) this.set('play');
   },
 };
 
+// Gra. W pokazie klawisze bierzemy z nagrania bota, a Esc / Q / Enter kończy pokaz.
 STATES.play = {
   world: true,
-  enter() { this.exitT = -1; },
+  enter() { if (this.sess.demo) this.botBar = UI.demoBar(); },
   update(dt) {
+    const demo = this.sess.demo;
+    if (demo && Input.any('pause', 'quit', 'back', 'start')) { this.set('title'); return; }
     if (Input.hit('pause')) { this.set('pause'); return; }
     const w = this.world;
-    w.update(dt, Input.player());
+    w.update(dt, demo ? this.bot.next() : Input.player());
     for (const e of w.events) {
       switch (e.type) {
         case 'sfx': Sfx.play(e.name); break;
@@ -2920,6 +3104,7 @@ STATES.play = {
         case 'life': if (this.sess.lives < CFG.MAX_LIVES) this.sess.lives++; break;
         case 'exit': this.exitT = 1.0; break;
         case 'died':
+          if (demo) { this.set('title'); return; }          // nagranie nie pasuje do poziomu (zmieniona mapa?)
           this.sess.lives--;
           if (this.sess.lives > 0) w.respawn(); else { this.set('gameover'); return; }
           break;
@@ -2928,6 +3113,7 @@ STATES.play = {
     w.events.length = 0;
     if (this.exitT > 0 && (this.exitT -= dt) <= 0) this.set('tally');
   },
+  render() { if (this.sess.demo) UI.updateDemoBar(this.botBar, this.bot, this.world, this.time); },
 };
 
 STATES.pause = {
@@ -2946,7 +3132,7 @@ STATES.tally = {
   world: true,
   enter() {
     const w = this.world, s = this.sess;
-    Store.set('unlocked', Math.max(Store.get('unlocked', 1), Math.min(LEVELS.length, s.level + 2)));
+    if (!s.demo) Store.set('unlocked', Math.max(Store.get('unlocked', 1), Math.min(LEVELS.length, s.level + 2)));
     UI.dim(true);
     UI.panel(40, 34, 240, 124);
     UI.center('POZIOM UKOŃCZONY!', 44, 'green', 2);
@@ -3047,8 +3233,8 @@ function boot() {
   Sfx.muted = Store.get('muted', false);
   addEventListener('blur', () => { if (Game.state === 'play') Game.set('pause'); });
 
-  const m = /poziom=(\d+)/.exec(location.hash);             // np. index.html#poziom=3
-  if (m) Game.newGame(Math.max(0, Math.min(LEVELS.length - 1, +m[1] - 1)));
+  const m = /(poziom|pokaz)=(\d+)/.exec(location.hash);    // np. index.html#poziom=3, index.html#pokaz=3
+  if (m) Game.newGame(Math.max(0, Math.min(LEVELS.length - 1, +m[2] - 1)), m[1] === 'pokaz');
   else Game.set('title');
 
   let last = performance.now(), acc = 0;

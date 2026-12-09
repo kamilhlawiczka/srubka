@@ -97,7 +97,8 @@ export default async function (t) {
   t.check(await t.eval('Game.state') === 'levels', 'menu: wybór poziomu');
   await t.shot('poziomy_poziomy');
   await t.tap('Backspace'); await t.sleep(300);
-  await t.tap('ArrowDown'); await t.sleep(100); await t.tap('ArrowDown'); await t.sleep(100); await t.tap('Enter'); await t.sleep(400);
+  for (let i = 0; i < 3; i++) { await t.tap('ArrowDown'); await t.sleep(100); }
+  await t.tap('Enter'); await t.sleep(400);
   t.check(await t.eval('Game.state') === 'help', 'menu: sterowanie');
   await t.shot('poziomy_pomoc');
   await t.tap('Enter'); await t.sleep(400);

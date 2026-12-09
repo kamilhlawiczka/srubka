@@ -6,11 +6,13 @@
       próbujemy zestawu ruchów (chód, skoki, drabina, zeskok, plecak) i zapisujemy, gdzie gracz wylądował.
       Ruchome platformy zastępujemy pomostami wzdłuż ich trasy (przybliżenie), wrogów i lasery pomijamy.
    4) każdy poziom przez 60 s z losowym sterowaniem – szukamy wyjątków,
-   5) napisy: wszystkie znaki są w foncie, podpowiedzi mieszczą się w panelu. */
+   5) napisy: wszystkie znaki są w foncie, podpowiedzi mieszczą się w panelu,
+   6) pokaz: nagranie bota z js/demo_data.js, odtworzone od startu, kończy się w drzwiach bez śmierci. */
 const { load } = require('./load');
+const bot = require('./bot');
 
-const g = load(['config.js', 'art.js', 'art_proc.js', 'levels.js', 'level.js', 'physics.js', 'entities.js', 'world.js']);
-const { CFG, LEVELS, World, Player, Phys } = g.get('({ CFG, LEVELS, World, Player, Phys })');
+const g = load(['config.js', 'art.js', 'art_proc.js', 'levels.js', 'level.js', 'physics.js', 'entities.js', 'world.js', 'demo_data.js', 'demo.js']);
+const { CFG, LEVELS, World, Player, Phys, Demo, DEMO_RUNS } = g.get('({ CFG, LEVELS, World, Player, Phys, Demo, DEMO_RUNS })');
 
 let failed = false;
 const fail = msg => { failed = true; console.log('  BŁĄD: ' + msg); };
@@ -64,7 +66,8 @@ function checkLevel(i) {
     if (seen.has(k)) return;
     seen.add(k); queue.push({ x, y, jet });
     const pl = { x, y, w: CFG.P_W, h: CFG.P_H };
-    if (Math.abs(x + CFG.P_W / 2 - w.door.cx) < 6 && y + CFG.P_H > w.door.y + 20) doorReach.ok = true;
+    // stoi w drzwiach: środek na wprost drzwi, stopy na ich progu (nie piętro niżej pod drzwiami)
+    if (Math.abs(x + CFG.P_W / 2 - w.door.cx) < 6 && Math.abs(y + CFG.P_H - (w.door.y + w.door.h)) < 1) doorReach.ok = true;
   };
 
   function simulate(s, m) {
@@ -153,7 +156,7 @@ function checkTexts() {
   const { FONT_INDEX, wrapText, textWidth } = t.get('({ FONT_INDEX, wrapText, textWidth })');
   const texts = new Set();
   for (const def of LEVELS) { texts.add(def.name); texts.add(def.hint.replace(/\n/g, ' ')); }
-  for (const f of ['ui.js', 'game.js', 'world.js']) {
+  for (const f of ['ui.js', 'game.js', 'world.js', 'demo.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8');
     for (const m of src.matchAll(/'([^'\n]*)'|`([^`]*)`/g)) {
       const str = (m[1] ?? m[2]).replace(/\$\{[^}]*\}/g, '').replace(/\\n/g, ' ');
@@ -170,8 +173,18 @@ function checkTexts() {
 }
 checkTexts();
 
+// Nagranie bota musi pasować do obecnej mapy i fizyki – po ich zmianie trzeba je wyliczyć od nowa.
+function checkDemo(i) {
+  const rec = DEMO_RUNS[i];
+  if (!rec) { fail(`brak nagrania pokazu – uruchom: node dev/bot.js ${i + 1}`); return; }
+  const frames = Demo.decode(rec.runs);
+  const r = bot.replay(i, frames);
+  if (!r.ok) fail(`pokaz: ${r.why} – wylicz go od nowa: node dev/bot.js ${i + 1}`);
+  else console.log(`  pokaz bota: ${(frames.length / 60).toFixed(1)} s, kończy się w drzwiach`);
+}
+
 LEVELS.forEach((def, i) => {
   console.log(`poziom ${i + 1}: ${def.name}`);
-  try { checkLevel(i); smoke(i); } catch (e) { fail(e.stack); }
+  try { checkLevel(i); smoke(i); checkDemo(i); } catch (e) { fail(e.stack); }
 });
 process.exit(failed ? 1 : 0);
