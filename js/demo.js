@@ -55,7 +55,7 @@ const Demo = {
   },
 
   // Cel, do którego bot teraz zmierza (kolejność z nagrania): pierwszy jeszcze nieosiągnięty.
-  // 'turret@x,y' = zniszczyć działko stojące w polu (x, y).
+  // 'turret@x,y' = zniszczyć działko stojące w polu (x, y), 'boss' = pokonać strażnika.
   goal(goals, w) {
     const p = w.player;
     const done = g => {
@@ -63,6 +63,7 @@ const Demo = {
         const [tx, ty] = g.slice(7).split(',').map(Number);
         return !w.enemies.some(e => e instanceof Turret && Math.floor(e.x / 16) === tx && Math.floor(e.y / 16) === ty);
       }
+      if (g === 'boss') return !w.boss || w.boss.dead;
       return { blaster: p.hasGun, jetpack: p.hasJet, key: p.hasKey, door: w.finished }[g];
     };
     return goals.find(g => !done(g)) || 'door';
@@ -71,4 +72,5 @@ const Demo = {
   goalName(goal) { return DEMO_GOAL_NAMES[goal.split('@')[0]]; },
 };
 
-const DEMO_GOAL_NAMES = { blaster: 'BLASTER', jetpack: 'PLECAK', key: 'KARTA DOSTĘPU', door: 'WYJŚCIE', turret: 'DZIAŁKO' };
+const DEMO_GOAL_NAMES = { blaster: 'BLASTER', jetpack: 'PLECAK', key: 'KARTA DOSTĘPU', door: 'WYJŚCIE', turret: 'DZIAŁKO',
+  boss: 'STRAŻNIK' };

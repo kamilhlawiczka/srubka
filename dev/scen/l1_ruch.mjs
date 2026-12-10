@@ -4,6 +4,7 @@ export default async function (t) {
   const st = () => t.eval(`(() => { const p = Game.world.player; return { s: Game.state, x: +p.x.toFixed(1), y: +p.y.toFixed(1), vx: +p.vx.toFixed(1), vy: +p.vy.toFixed(1), g: p.onGround, sc: Game.sess.score }; })()`);
   let s;
   t.check((await st()).s === 'intro', 'poziom zaczyna się od ekranu wstępu');
+  while (await t.eval(`Game.state === 'intro' && Game.t < 0.45`)) await t.sleep(50);   // wstęp przez 0,4 s ignoruje klawisze
   await t.tap('Space');
   await t.sleep(300);
   t.check((await st()).s === 'play', 'skok pomija wstęp');

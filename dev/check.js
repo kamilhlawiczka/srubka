@@ -1,7 +1,7 @@
 'use strict';
 /* Kontrola gry bez przeglądarki: node dev/check.js [numery poziomów, np. 7 9]   (domyślnie wszystkie)
    1) grafika się buduje (sprite'y mają poprawne wiersze),
-   2) każdy poziom się wczytuje i ma start, kartę i wyjście,
+   2) każdy poziom się wczytuje i ma start, kartę (albo strażnika, który ją zostawia) i wyjście,
    3) przeszukanie osiągalności prawdziwą fizyką gracza: z każdego miejsca, w którym da się stać,
       próbujemy zestawu ruchów (chód, skoki, drabina, zeskok, plecak) i zapisujemy, gdzie gracz wylądował.
       Ruchome platformy zastępujemy pomostami wzdłuż ich trasy (przybliżenie), wrogów i lasery pomijamy.
@@ -43,8 +43,18 @@ function checkLevel(i) {
   const w = new World(i);
   const L = w.level;
   const items = w.items;
-  const key = items.findIndex(it => it.kind === 'key');
-  if (key < 0) fail('brak karty dostępu');
+  let key = items.findIndex(it => it.kind === 'key');
+  // Kartę ma strażnik: zostawia ją tam, gdzie zginie, czyli w dowolnym polu swojego toru.
+  // Każde z tych pól musi być osiągalne – zamiast karty sprawdzamy więc cały tor.
+  const bossCells = [];
+  if (key < 0 && w.boss) {
+    const b = w.boss, ty = Math.floor((b.y + b.h - 1) / 16);
+    for (let tx = b.arena.x0 / 16; tx < b.arena.x1 / 16; tx++) {
+      bossCells.push(items.length);
+      items.push({ kind: 'bossKey', x: tx * 16 + 2, y: ty * 16 + 2, w: 12, h: 12 });
+    }
+    checkBoss(i);
+  } else if (key < 0) fail('brak karty dostępu');
   if (!w.door) { fail('brak wyjścia'); return; }
   if (L.solid(Math.floor(w.door.x / 16), Math.floor(w.door.y / 16))) fail('nad drzwiami jest ściana');
   const hasJet = items.some(it => it.kind === 'jetpack');
@@ -125,7 +135,29 @@ function checkLevel(i) {
   console.log(`  ${L.w}×${L.h}, stanów ${seen.size}, symulacji ${sims}; znajdźki ${got}/${treasure.length}` +
     (missing.length ? `; nieosiągalne: ${missing.join(' ')}` : ''));
   if (key >= 0 && !touched.has(key)) fail('karta dostępu nieosiągalna');
+  const lost = bossCells.filter(idx => !touched.has(idx)).map(idx => Math.floor(items[idx].x / 16));
+  if (lost.length) fail(`strażnik może zostawić kartę poza zasięgiem (kolumny ${lost.join(', ')})`);
   if (!doorReach.ok) fail('wyjście nieosiągalne');
+}
+
+// Strażnik: budzi się, gdy gracz wejdzie na arenę, a zniszczony zostawia kartę na podłodze swojego toru.
+function checkBoss(i) {
+  const w = new World(i), b = w.boss;
+  if (b.arena.x1 - b.arena.x0 < 64) fail('tor strażnika jest krótszy niż 4 pola');
+  w.update(DT, NO_INPUT);
+  if (b.awake) fail('strażnik budzi się, zanim gracz wejdzie na arenę');
+  w.player.x = b.arena.x0 + 8;
+  w.player.y = b.y + b.h - CFG.P_H;
+  w.player.invuln = 99;
+  w.update(DT, NO_INPUT);
+  if (!b.awake) fail('strażnik nie budzi się, gdy gracz jest na arenie');
+  for (let n = b.hp; n > 0; n--) b.hit(w);
+  w.update(DT, NO_INPUT);
+  const key = w.items.find(it => it.kind === 'key');
+  if (!b.dead || !key) { fail('zniszczony strażnik nie zostawia karty'); return; }
+  const kx = Math.floor(key.cx / 16), ky = Math.floor(key.cy / 16);
+  if (!w.level.solid(kx, ky + 1)) fail(`karta od strażnika wisi w powietrzu (${kx},${ky})`);
+  console.log(`  strażnik: tor ${(b.arena.x1 - b.arena.x0) / 16} pól, ${b.maxHp} trafień, karta zostaje w (${kx},${ky})`);
 }
 
 function smoke(i) {

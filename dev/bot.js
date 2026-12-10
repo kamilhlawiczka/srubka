@@ -15,6 +15,8 @@
      za wrogów na linii strzału. Czekanie na platformę liczy się jak jeden ruch – jest nieuniknione.
      W etapie „zniszcz działko” celem są pola, z których da się je trafić (ten sam rząd, w zasięgu blastera,
      bez przeszkody), a życie tego działka liczy się zawsze, nie tylko na jego linii strzału.
+     W etapie „pokonaj strażnika” (karta pojawia się dopiero po walce) celem jest podłoga jego toru, a heurystyka
+     to jego życie plus czas do najbliższej chwili, w której da się go trafić (ogłuszenie albo plecy w szarży).
    - Ruch, po którym robot ginie (wróg, laser, kolce, kwas, upadek), odpada. Od dronów bot trzyma
      dodatkowy margines 1,5 px, bo ich falowanie liczy Math.sin, który w innych przeglądarkach może się
      różnić na ostatnim bicie. Cel etapu (np. karta) liczy się dopiero wtedy, gdy z tego miejsca robot
@@ -32,6 +34,8 @@ const CHUNK = 8;                         // tyle kroków symulacji trwa jeden ru
 // Waga heurystyki (A* ważone) i limit rozwinięć. Najpierw szukamy trasy prawie najkrótszej;
 // jeśli to za trudne, kolejne próby są coraz bardziej zachłanne.
 const TRIES = [{ weight: 1.6, limit: 40000 }, { weight: 3, limit: 120000 }, { weight: 6, limit: 400000 }];
+// Walka ze strażnikiem trwa kilka cykli, a postęp mierzą trafienia, nie droga – od razu zachłannie.
+const BOSS_TRIES = TRIES.slice(2);
 const WAIT_MAX = 16 * 60;                // najdłuższe czekanie na platformę
 const TRACE = !!process.env.BOT_TRACE;    // BOT_TRACE=1: po porażce wypisz, gdzie przeszukiwanie spędziło czas
 const DATA_FILE = path.join(__dirname, '..', 'js', 'demo_data.js');
@@ -65,6 +69,7 @@ function cloneWorld(w) {
 
 // ---------------- odruchy i bezpieczeństwo ----------------
 const isTurret = e => e.constructor.name === 'Turret';
+const isBoss = e => e.constructor.name === 'Boss';
 function wantFire(w, dir) {
   const p = w.player;
   if (!p.hasGun || p.climbing) return false;
@@ -278,7 +283,9 @@ function stateKey(w, prev) {
     w.enemies.reduce((n, e) => n + e.hp, 0),                         // trafienia we wrogów to trwały postęp
   ];
   for (const e of w.enemies) {
-    if (isTurret(e)) {                                                // działko: liczy się tylko, gdy może strzelić
+    if (isBoss(e)) {                                                  // strażnik: zawsze – faza i zegar mówią, co zaraz zrobi
+      parts.push('B' + Math.floor(e.x / 4) + e.state + Math.floor(e.t * 7.5) + '.' + e.volley + (e.facing > 0 ? '+' : '-'));
+    } else if (isTurret(e)) {                                         // działko: liczy się tylko, gdy może strzelić
       if (near(e, CFG.TURRET_RANGE + 24, 32)) parts.push('t' + e.hp + '.' + Math.floor(e.cd / 0.5));
     } else if (near(e, 80, 56)) {
       parts.push(e.sheet[0] + Math.floor(e.x / 8) + '.' + Math.floor(e.y / 8) + (e.vx > 0 ? '+' : '-') + e.hp);
@@ -308,6 +315,7 @@ function threat(w, target) {
   if (!p.hasGun) return 0;
   let hp = 0;
   for (const e of w.enemies) {
+    if (target && isBoss(e) && target(e)) { hp += e.hp; continue; }
     if (!isTurret(e)) continue;
     // działko, które jest celem etapu, liczy się zawsze – wejście na jego linię strzału nie może być karą,
     // bo tylko stamtąd da się je zestrzelić
@@ -315,6 +323,29 @@ function threat(w, target) {
     else if (Math.abs(e.cy - p.cy) < 24 && Math.abs(e.cx - p.cx) < 200 && w.lineOfSight(p.cx, p.y + 7, e.cx)) hp += e.hp;
   }
   return hp * 60;
+}
+
+// Ile sekund do chwili, w której strażnika da się trafić: stoi ogłuszony albo robot jest za jego plecami
+// (w czasie ostrzeżenia i szarży strażnik się nie obraca). Bez tego heurystyka stałaby w miejscu przez cały
+// cykl, w którym pancerz odbija strzały, a z tym czekanie na okno jest postępem, jak jazda windą.
+function bossWait(w) {
+  const b = w.boss, B = CFG.BOSS, p = w.player;
+  if (!b || b.dead) return 0;
+  const k = b.angry ? B.ANGRY : 1, shots = b.angry ? 3 : 2;
+  const behind = Math.sign(p.cx - b.cx) === -b.facing;
+  const wall = b.facing > 0 ? b.arena.x1 - (b.x + b.w) : b.x - b.arena.x0;
+  const charge = d => d / (B.CHARGE_V * k);
+  const avg = charge((b.arena.x1 - b.arena.x0 - b.w) / 2);
+  const volley = 0.2 + shots * B.SHOT_GAP;
+  switch (b.state) {
+    case 'stun': return 0;
+    case 'charge': return behind ? 0 : charge(wall);
+    case 'aim': return behind ? 0 : Math.max(0, b.t) + charge(wall);
+    case 'shoot': return Math.max(0, b.t) + (shots - b.volley) * B.SHOT_GAP + B.AIM_T + avg;
+    case 'walk': return Math.max(0, b.t) + volley + B.AIM_T + avg;
+    case 'wake': return Math.max(0, b.t) + B.WALK_T + volley + B.AIM_T + avg;
+    default: return B.WAKE_T + B.WALK_T + volley + B.AIM_T + avg;
+  }
 }
 
 // Czy z tego stanu istnieje ciąg `depth` ruchów, po którym robot żyje.
@@ -333,7 +364,8 @@ function survives(w, prev, depth) {
 // Węzeł w kolejce nie trzyma własnej kopii świata (za dużo pamięci): ma rodzica i klawisze ruchu,
 // a świat odtwarza się przy rozwijaniu. Rodzic oddaje swój świat, gdy wszystkie dzieci zejdą z kolejki.
 function searchLeg(start, prev0, goalFn, fields, { weight: WEIGHT, limit: MAX_EXPAND }) {
-  const h = w => (w.player.hasJet && w.player.fuel > 0.2 ? fields.jet : fields.walk)(w.player) + threat(w, fields.target);
+  const h = w => (w.player.hasJet && w.player.fuel > 0.2 ? fields.jet : fields.walk)(w.player) + threat(w, fields.target) +
+    (fields.extra ? fields.extra(w) : 0);
   const t0 = Date.now();
   const best = new Map();
   const open = new Heap();
@@ -401,7 +433,10 @@ function planGoals(w0, fieldTo, jetTo) {
   const far = it => Math.abs(it.cx / T - st.tx) + Math.abs(it.cy / T - st.ty);
   const gear = ['blaster', 'jetpack'].map(k => w0.items.find(it => it.kind === k)).filter(Boolean).sort((a, b) => far(a) - far(b));
   const key = w0.items.find(it => it.kind === 'key');
-  const base = [...gear.map(it => ({ name: it.kind, cell: cellOf(it) })), { name: 'key', cell: cellOf(key) },
+  // Kartę może mieć strażnik: wtedy najpierw etap „boss”, a pole karty wyjdzie dopiero po walce (cell: null).
+  const boss = !key && w0.boss ? { name: 'boss', cell: cellOf(w0.boss) } : null;
+  const base = [...gear.map(it => ({ name: it.kind, cell: cellOf(it) })), ...(boss ? [boss] : []),
+    { name: 'key', cell: key ? cellOf(key) : null },
     { name: 'door', cell: { c: Math.floor(w0.door.cx / T), r: Math.floor((w0.door.y + w0.door.h - 1) / T) } }];
   const turrets = w0.enemies.filter(isTurret).map(e => ({ name: `turret@${Math.floor(e.x / T)},${Math.floor(e.y / T)}`, cell: cellOf(e) }));
   const dist = (field, cell) => field({ cx: cell.c * T + 8, y: cell.r * T + 3, h: CFG.P_H, onGround: true });
@@ -414,6 +449,7 @@ function planGoals(w0, fieldTo, jetTo) {
   const goals = [];
   let from = { c: st.tx, r: st.ty }, gun = false;
   for (const g of base) {
+    if (!g.cell) { goals.push(g); continue; }                         // karta od strażnika: leży tam, gdzie on
     const direct = gun ? distTo(g.cell, from) : 0;
     if (gun && direct < 5000) {                                      // 5000 = nieosiągalne: nie wiadomo, co jest „po drodze”
       const onWay = turrets.filter(t => !t.used)
@@ -453,6 +489,7 @@ function firingCells(L, cell) {
 }
 
 function goalDone(name) {
+  if (name === 'boss') return w => !w.boss || w.boss.dead;
   if (name.startsWith('turret@')) {
     const match = turretMatch(name);
     return w => !w.enemies.some(match);
@@ -481,16 +518,27 @@ function solveLevel(i, opts = {}) {
   let w = w0, prev = 0;
   const frames = [];
   for (const goal of plan) {
+    if (!goal.cell) {                                                 // karta zostawiona przez strażnika
+      const it = w.items.find(it => it.kind === goal.name);
+      if (!it) { console.log(`    brak celu: ${goal.name}`); return null; }
+      goal.cell = cellOf(it);
+    }
     let fields = { walk: fieldTo(goal.cell), jet: jetTo(goal.cell) };
     if (goal.name.startsWith('turret@')) {
       const cells = firingCells(w0.level, goal.cell);
       fields = { walk: makeField(w0, cells, false, stands), jet: makeField(w0, cells, true, stands), target: turretMatch(goal.name) };
     }
+    if (goal.name === 'boss') {                                       // walczy się z podłogi toru strażnika
+      const b = w0.boss, r = goal.cell.r, cells = [];
+      for (let c = b.arena.x0 / T; c < b.arena.x1 / T; c++) cells.push({ c, r });
+      fields = { walk: makeField(w0, cells, false, stands), jet: makeField(w0, cells, true, stands), target: isBoss,
+        extra: w => bossWait(w) * 60 };
+    }
     console.log(`  etap: ${goal.name} (pole ${goal.cell.c},${goal.cell.r})`);
     const done = goalDone(goal.name);
     let r = null;
     if (done(w)) r = { frames: [], w, prev };                         // np. działko zestrzelone po drodze
-    const tries = opts.tries || TRIES;
+    const tries = opts.tries || (goal.name === 'boss' ? BOSS_TRIES : TRIES);
     for (const t of tries) {
       if (r) break;
       if (t !== tries[0]) console.log(`    nowa próba: waga ${t.weight}`);

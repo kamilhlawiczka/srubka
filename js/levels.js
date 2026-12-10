@@ -13,6 +13,7 @@
    H  drabina                              F  paliwo (odnawia się)   L  dodatkowe życie
    ^  kolce   v  kolce na suficie          C  punkt kontrolny
    ~  kwas                                 c  pełzak   d  dron   t  działko
+                                           B  strażnik (boss) – zostawia kartę
    !  emiter lasera (promień w dół)        h  platforma pozioma (2 pola)
    w  okno   -  rura   i  rura pionowa     u  platforma pionowa (2 pola)
    l  lampa  s  znak   n  kratka           :  niewidoczny znacznik zawracania platform i wrogów */
@@ -464,6 +465,24 @@ const LEVELS = [
       '#.@.G...........X...t.......................oo..c...oo.......H.#',
       '##########~~~###########~~~~~~~~~~~~~~~~########################',
       '################################################################',
+    ],
+  },
+  {
+    name: 'DOK STARTOWY',
+    hint: 'STRAŻNIK MA KARTĘ. PANCERZ Z PRZODU\nODBIJA STRZAŁY: PRZESKOCZ SZARŻĘ\nI CELUJ W PLECY.',
+    map: [
+      '##########################################################',
+      '#....l........l........l........l....#....l.......l......#',
+      '#..wwww..wwww........L....---------..#...wwwwwwwwwwwwwww.#',
+      '#..wwww..wwww.......*.*...:..d...:...#...wwwwwwwwwwwwwww.#',
+      '#..................=====...........s.....................#',
+      '#...............n.............................*.&........#',
+      '#.@.G..o.o..^^....c.....X.....$...C..........======......#',
+      '########################################............*....#',
+      '#######################################.===........===...#',
+      '#######################################....o.....B....o.E#',
+      '##########################################################',
+      '##########################################################',
     ],
   },
 ];

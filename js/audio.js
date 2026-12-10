@@ -107,6 +107,20 @@ const Sfx = {
         this.noise(0.6, { vol: 0.5, freq: 2500, slide: 60 });
         break;
       case 'checkpoint': this.seq([659, 988, 1319], 0.08, { vol: 0.25 }); break;
+      // strażnik (boss)
+      case 'roar':
+        this.tone(90, 0.9, { type: 'sawtooth', slide: 45, vol: 0.35 });
+        this.tone(135, 0.9, { type: 'square', slide: 60, vol: 0.12 });
+        this.noise(0.8, { vol: 0.3, freq: 900, slide: 100 });
+        break;
+      case 'clank': this.tone(1900, 0.05, { type: 'triangle', vol: 0.25 }); this.tone(2600, 0.08, { type: 'triangle', vol: 0.15, delay: 0.02 }); break;
+      case 'alarm': this.seq([880, 660, 880, 660], 0.09, { vol: 0.18 }); break;
+      case 'charge': this.tone(80, 0.5, { type: 'sawtooth', slide: 240, vol: 0.3 }); break;
+      case 'thud': this.tone(70, 0.3, { type: 'triangle', slide: 35, vol: 0.6 }); this.noise(0.3, { vol: 0.5, freq: 1200, slide: 60 }); break;
+      case 'bossdie':
+        for (let i = 0; i < 5; i++) this.noise(0.5, { vol: 0.5, freq: 3000 - i * 400, slide: 60, delay: i * 0.18 });
+        this.tone(400, 1.4, { type: 'sawtooth', slide: 30, vol: 0.25 });
+        break;
       case 'laser': this.tone(1800, 0.06, { slide: 1100, vol: 0.05 }); break;
       case 'exit': this.seq([523, 659, 784, 1047, 784, 1047], 0.08, { vol: 0.25 }); break;
       case 'jetOn': this.jetOn(); break;

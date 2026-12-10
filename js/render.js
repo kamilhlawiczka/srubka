@@ -74,7 +74,8 @@ const Render = {
   frame(w, alpha, time) {
     const S = this.S;
     const c = w.cam;
-    const cx = Math.round(c.prevX + (c.x - c.prevX) * alpha);
+    const sh = w.shake > 0 ? Math.round(Math.sin(time * 75) * Math.min(2, w.shake * 5)) : 0;   // wstrząs (boss)
+    const cx = Math.round(c.prevX + (c.x - c.prevX) * alpha) + sh;
     const cy = Math.round(c.prevY + (c.y - c.prevY) * alpha);
     this.world.style.transform = `translate3d(${-cx * S}px, ${-cy * S}px, 0)`;
     this.stars(cx, cy);

@@ -120,6 +120,14 @@ body { display: grid; place-items: center; }
 }
 .fuel > div { width: calc(var(--fw, 74) * 1px * var(--s)); height: 100%; background: #ffd34d; }
 .fuel.low > div { background: #f0484f; }
+/* pasek życia strażnika (boss) */
+.bossbar {
+  position: absolute;
+  left: calc(var(--x) * 1px * var(--s)); top: calc(var(--y) * 1px * var(--s));
+  width: calc(152px * var(--s)); height: calc(5px * var(--s));
+  background: #262335; border: calc(1px * var(--s)) solid #6b6f8e;
+}
+.bossbar > div { width: calc(var(--hw, 150) * 1px * var(--s)); height: 100%; background: #f0484f; }
 /* pasek trybu pokazowego u dołu ekranu */
 .demobar {
   position: absolute; left: 0; top: calc(178px * var(--s));
@@ -191,10 +199,15 @@ const CFG = Object.freeze({
   PLATFORM_V: 32,
   LASER_PERIOD: 3.0, LASER_ON: 1.3, LASER_WARN: 0.45,
   FUEL_RESPAWN: 8,
+  // strażnik (boss): budzi się, gdy gracz wejdzie na arenę; od połowy życia jest szybszy i strzela też wysoko
+  BOSS: Object.freeze({
+    HP: 24, WALK_V: 30, CHARGE_V: 150, ANGRY: 1.25,  // ANGRY mnoży prędkości od połowy życia
+    WAKE_T: 1.2, WALK_T: 1.8, SHOT_GAP: 0.45, AIM_T: 0.7, STUN_T: 1.4,
+  }),
 
   SCORE: Object.freeze({
     nut: 50, crystal: 100, chip: 250, gear: 500, key: 1000,
-    crawler: 200, drone: 300, turret: 500,
+    crawler: 200, drone: 300, turret: 500, boss: 5000,
   }),
   LEVEL_BONUS: 1000,                 // × numer poziomu
   ALL_BONUS: 2000,                   // za zebranie wszystkich znajdziek
@@ -675,6 +688,40 @@ function recolor(p, from, to) {
   return q;
 }
 
+// Strażnik doku (boss): 32×24, przodem w prawo. Prostokąt kolizji to x 2–29, y 4–23 (nad nim tylko antena).
+// opt: eye – kolor oka, lamp – lampa na antenie, tread – faza gąsienic (0/1), muzzle – błysk z działa,
+// smoke – dym z tyłu (szarża), stun – zgaszone oko i iskry.
+function bossFrame(opt = {}) {
+  const p = new Pix(32, 24);
+  const eye = opt.eye || 'R';
+  const dots = (list, c) => list.forEach(([x, y]) => p.set(x, y, c));
+  // antena z lampą
+  p.vline(7, 1, 4, 'h').rect(6, 0, 3, 2, opt.lamp || 'r');
+  // kadłub: jasny wierzch, ciemniejszy spód, nity, pas ostrzegawczy
+  p.rect(3, 5, 17, 12, 'G').hline(4, 19, 5, 'h').vline(3, 6, 16, 'g').rect(3, 13, 22, 4, 'g');
+  dots([[5, 7], [10, 7], [15, 7]], 'h');
+  for (let x = 3; x < 26; x++) p.set(x, 12, (x >> 1) % 2 ? 'y' : 'K');
+  p.rect(5, 9, 3, 2, 'r');                                  // tylne światło
+  // kabina ze ściętym przodem: pancerne „czoło”, wąski wizjer, kratka
+  for (let y = 3; y < 12; y++) p.hline(17, Math.min(28, 22 + y), y, 'G');
+  p.hline(17, 24, 3, 'h');
+  for (let y = 5; y < 7; y++) p.hline(19, Math.min(28, 22 + y), y, 'g');
+  p.rect(20, 7, 9, 2, 'K').hline(23, 27, 7, eye).hline(24, 27, 8, eye);
+  if (!opt.stun) p.set(27, 7, 'W');
+  dots([[22, 10], [24, 10], [26, 10]], 'K');
+  // działo nisko z przodu
+  p.rect(24, 13, 6, 3, 'g').hline(24, 29, 13, 'h');
+  dots([[30, 14]], 'K');
+  if (opt.muzzle) { p.rect(30, 12, 2, 5, 'y'); p.rect(31, 13, 1, 3, 'Y'); }
+  // gąsienice: obudowa, koła, bieżnik przesuwany o fazę
+  p.rect(2, 17, 28, 6, 'K').hline(3, 28, 17, 'g').hline(3, 28, 22, 'k');
+  for (let i = 0; i < 5; i++) { p.rect(4 + i * 5, 19, 3, 2, 'G'); p.set(5 + i * 5, 19, 'h'); }
+  for (let x = 3; x < 29; x++) if ((x + (opt.tread ? 2 : 0)) % 4 === 0) { p.set(x, 17, 'h'); p.set(x, 22, 'g'); }
+  if (opt.smoke) { p.rect(0, 13, 2, 2, 'g'); dots([[1, 11], [0, 16]], 'G'); }
+  if (opt.stun) { dots([[12, 2], [21, 1]], 'y'); dots([[16, 1]], 'C'); dots([[14, 3]], 'W'); }
+  return p.outline('k');
+}
+
 // Arkusze z postaciami i przedmiotami. Część proceduralną dopisuje art_proc.js.
 const ART = { sheets: {} };
 
@@ -693,6 +740,12 @@ ART.buildSprites = function () {
   S.crawler = makeSheet([spr('crawlerA'), spr('crawlerB')]);
   S.drone = makeSheet([spr('droneA'), spr('droneB')]);
   S.turret = makeSheet([spr('turretA'), spr('turretB')]);
+  // klatki strażnika: 0 sen, 1–2 jazda, 3 strzał, 4 ostrzeżenie, 5–6 szarża, 7 ogłuszenie
+  S.boss = makeSheet([
+    bossFrame({ eye: 'g', lamp: 'g' }), bossFrame(), bossFrame({ tread: 1 }), bossFrame({ muzzle: true }),
+    bossFrame({ eye: 'Y', lamp: 'R' }), bossFrame({ eye: 'Y', lamp: 'R', smoke: true }),
+    bossFrame({ eye: 'Y', lamp: 'R', smoke: true, tread: 1 }), bossFrame({ eye: 'K', lamp: 'g', stun: true }),
+  ]);
   S.shot = makeSheet([spr('shotA', false), spr('shotB', false)]);
   S.ebullet = makeSheet([spr('ebulletA', false), spr('ebulletB', false)]);
   for (const n of ['nut', 'crystal', 'chip', 'gear', 'key', 'blaster', 'jetpack', 'life']) {
@@ -1079,6 +1132,7 @@ ART.buildAll = function () {
    H  drabina                              F  paliwo (odnawia się)   L  dodatkowe życie
    ^  kolce   v  kolce na suficie          C  punkt kontrolny
    ~  kwas                                 c  pełzak   d  dron   t  działko
+                                           B  strażnik (boss) – zostawia kartę
    !  emiter lasera (promień w dół)        h  platforma pozioma (2 pola)
    w  okno   -  rura   i  rura pionowa     u  platforma pionowa (2 pola)
    l  lampa  s  znak   n  kratka           :  niewidoczny znacznik zawracania platform i wrogów */
@@ -1532,6 +1586,24 @@ const LEVELS = [
       '################################################################',
     ],
   },
+  {
+    name: 'DOK STARTOWY',
+    hint: 'STRAŻNIK MA KARTĘ. PANCERZ Z PRZODU\nODBIJA STRZAŁY: PRZESKOCZ SZARŻĘ\nI CELUJ W PLECY.',
+    map: [
+      '##########################################################',
+      '#....l........l........l........l....#....l.......l......#',
+      '#..wwww..wwww........L....---------..#...wwwwwwwwwwwwwww.#',
+      '#..wwww..wwww.......*.*...:..d...:...#...wwwwwwwwwwwwwww.#',
+      '#..................=====...........s.....................#',
+      '#...............n.............................*.&........#',
+      '#.@.G..o.o..^^....c.....X.....$...C..........======......#',
+      '########################################............*....#',
+      '#######################################.===........===...#',
+      '#######################################....o.....B....o.E#',
+      '##########################################################',
+      '##########################################################',
+    ],
+  },
 ];
 </script>
 <script>/* js/level.js */
@@ -1562,7 +1634,7 @@ const TILE_INFO = {
   '.': {},
 };
 
-const SPAWN_CHARS = new Set(['@', 'E', 'k', 'o', '*', '$', '&', 'G', 'J', 'F', 'L', 'C', 'c', 'd', 't', 'h', 'u']);
+const SPAWN_CHARS = new Set(['@', 'E', 'k', 'o', '*', '$', '&', 'G', 'J', 'F', 'L', 'C', 'c', 'd', 't', 'B', 'h', 'u']);
 
 class Level {
   constructor(def, index) {
@@ -2035,6 +2107,105 @@ class Turret extends Enemy {
   }
 }
 
+// Strażnik doku (boss): duży robot na gąsienicach. Jeździ tylko po podłodze swojej areny – od ściany do ściany
+// (albo do znacznika ':'). Śpi, dopóki gracz nie wejdzie na arenę, a potem w kółko:
+//   jazda w stronę gracza → salwa nisko (od połowy życia: nisko, wysoko, nisko) → ostrzeżenie (oko świeci)
+//   → szarża do ściany → po uderzeniu chwilę stoi ogłuszony.
+// Niski pocisk trzeba przeskoczyć, pod wysokim – zostać na ziemi. Nad szarżującym strażnikiem da się przeskoczyć
+// (ma 20 px wysokości), a pomosty nad areną są poza jego zasięgiem. Pancerz z przodu odbija strzały:
+// trafia się go w plecy albo wtedy, gdy stoi ogłuszony. Po zniszczeniu zostawia kartę (world.js).
+class Boss extends Enemy {
+  constructor(tx, ty, level) {
+    super(tx * 16 + 2, ty * 16 - 4, 28, 20, CFG.BOSS.HP, CFG.SCORE.boss);
+    this.sheet = 'boss'; this.ox = -2; this.oy = -4;
+    this.maxHp = this.hp;
+    this.facing = -1; this.anim = 0; this.fireT = 0; this.volley = 0;
+    this.sleep();
+    let a = tx, b = tx;
+    while (!this.blocked(level, a - 1, ty)) a--;
+    while (!this.blocked(level, b + 1, ty)) b++;
+    this.arena = { x0: a * 16, x1: (b + 1) * 16 };          // tor jazdy w pikselach
+  }
+  blocked(L, tx, ty) {
+    return L.solid(tx, ty) || L.solid(tx, ty - 1) || L.marker(tx, ty) || !(L.solid(tx, ty + 1) || L.oneWay(tx, ty + 1));
+  }
+  get angry() { return this.hp <= this.maxHp / 2; }
+  get awake() { return this.state !== 'sleep'; }
+  go(state, t) { this.state = state; this.t = t; }
+  // strzał z przodu odbija się od pancerza (iskra, brzęk); z tyłu i w czasie ogłuszenia – trafienie
+  hit(w, shot) {
+    if (shot && this.state !== 'stun' && Math.sign(shot.vx) !== this.facing) {
+      w.spark(shot.vx > 0 ? shot.x + shot.w : shot.x, shot.y + 1);
+      w.sfx('clank');
+      return;
+    }
+    super.hit(w);
+  }
+  sleep() { this.go('sleep', 0); }                          // też po śmierci gracza: czeka, aż ten wróci na arenę
+
+  // jazda w granicach toru; true = dojechał do ściany
+  move(dt) {
+    const nx = this.x + this.vx * dt, a = this.arena;
+    if (nx < a.x0) { this.x = a.x0; return true; }
+    if (nx + this.w > a.x1) { this.x = a.x1 - this.w; return true; }
+    this.x = nx;
+    return false;
+  }
+
+  update(dt, w) {
+    const B = CFG.BOSS, pl = w.player, k = this.angry ? B.ANGRY : 1;
+    const face = () => { if (!pl.dead) this.facing = pl.cx < this.cx ? -1 : 1; };
+    this.save();
+    if (this.flash > 0) this.flash -= dt;
+    this.t -= dt; this.fireT -= dt;
+    this.vx = 0;
+    switch (this.state) {
+      case 'sleep':
+        if (!pl.dead && pl.cx > this.arena.x0 && pl.cx < this.arena.x1 && Math.abs(pl.cy - this.cy) < 80) {
+          face(); this.go('wake', B.WAKE_T);
+          w.sfx('roar'); w.shake = 0.5;
+        }
+        break;
+      case 'wake':
+        if (this.t <= 0) this.go('walk', B.WALK_T);
+        break;
+      case 'walk':
+        face();
+        if (Math.abs(pl.cx - this.cx) > 2) { this.vx = this.facing * B.WALK_V * k; this.move(dt); }   // stoi tylko pod robotem
+        if (this.t <= 0) { this.volley = 0; this.go('shoot', 0.2); }
+        break;
+      case 'shoot':
+        face();
+        if (this.t > 0) break;
+        if (this.volley < (this.angry ? 3 : 2)) {
+          const high = this.angry && this.volley === 1;
+          const floor = this.y + this.h;
+          w.spawnEBullet(this.facing > 0 ? this.x + this.w : this.x - 4, high ? floor - 24 : floor - 9, this.facing);
+          this.volley++; this.fireT = 0.12; this.t = B.SHOT_GAP;
+        } else {
+          face(); this.go('aim', B.AIM_T); w.sfx('alarm');
+        }
+        break;
+      case 'aim':                                           // kierunek szarży jest już ustalony
+        if (this.t <= 0) { this.go('charge', 0); w.sfx('charge'); }
+        break;
+      case 'charge':
+        this.vx = this.facing * B.CHARGE_V * k;
+        if (this.move(dt)) { this.vx = 0; this.go('stun', B.STUN_T); w.sfx('thud'); w.shake = 0.4; }
+        break;
+      case 'stun':
+        if (this.t <= 0) this.go('walk', B.WALK_T);
+        break;
+    }
+    if (this.vx) this.anim += dt * Math.abs(this.vx) / 30;
+    const tread = Math.floor(this.anim * 6) % 2;
+    const blink = Math.floor(this.t * 10) % 2;
+    this.flip = this.facing < 0;
+    this.frame = { sleep: 0, wake: 4 - 3 * blink, walk: 1 + tread, shoot: this.fireT > 0 ? 3 : 1,
+      aim: 4 - 3 * blink, charge: 5 + tread, stun: 7 }[this.state];
+  }
+}
+
 // ======================= pociski =======================
 class Shot extends Entity {
   constructor(x, y, dir) {
@@ -2052,7 +2223,7 @@ class Shot extends Entity {
     if (w.level.solid(Math.floor(fx / T), Math.floor((this.y + 1) / T))) { this.dead = true; w.spark(fx, this.y + 1); return; }
     if (this.dist > CFG.SHOT_RANGE) { this.dead = true; return; }
     for (const e of w.enemies) {
-      if (!e.dead && Phys.overlap(this, e)) { this.dead = true; e.hit(w); return; }
+      if (!e.dead && Phys.overlap(this, e)) { this.dead = true; e.hit(w, this); return; }
     }
   }
 }
@@ -2190,7 +2361,8 @@ class Particle extends Entity {
 'use strict';
 /* Śrubka – świat jednego poziomu: obiekty, krok symulacji, kamera.
    Nie zna DOM-u ani dźwięku: wszystko, co ma usłyszeć albo zobaczyć reszta gry,
-   wrzuca do kolejki events ({type: 'sfx'|'score'|'life'|'key'|'died'|'exit', ...}). */
+   wrzuca do kolejki events ({type: 'sfx'|'score'|'life'|'key'|'died'|'exit', ...}).
+   shake – czas wstrząsu ekranu (tylko obraz; na rozgrywkę nie wpływa). */
 
 class World {
   constructor(levelIndex) {
@@ -2199,7 +2371,7 @@ class World {
     this.events = [];
     this.enemies = []; this.items = []; this.platforms = []; this.lasers = []; this.checkpoints = [];
     this.shots = []; this.ebullets = []; this.fx = [];
-    this.door = null;
+    this.door = null; this.boss = null; this.shake = 0;
     this.totalTreasure = 0; this.treasure = 0;
     this.deathT = 0; this.finished = false;
 
@@ -2215,6 +2387,7 @@ class World {
       else if (ch === 'c') this.enemies.push(new Crawler(tx, ty));
       else if (ch === 'd') this.enemies.push(new Drone(tx, ty));
       else if (ch === 't') this.enemies.push(new Turret(tx, ty));
+      else if (ch === 'B') this.enemies.push(this.boss = new Boss(tx, ty, L));
       else if (ch === 'h') this.platforms.push(new Platform(tx, ty, 'x'));
       else if (ch === 'u') this.platforms.push(new Platform(tx, ty, 'y'));
     }
@@ -2235,6 +2408,7 @@ class World {
 
   update(dt, inp) {
     this.time += dt;
+    if (this.shake > 0) this.shake -= dt;
     for (const p of this.platforms) p.update(dt, this);
     this.player.update(dt, inp, this);
     for (const e of this.enemies) e.update(dt, this);
@@ -2350,6 +2524,7 @@ class World {
     const r = this.respawnPoint;
     this.player.respawnAt(r.x, r.y);
     this.shots = []; this.ebullets = [];
+    if (this.boss && !this.boss.dead) this.boss.sleep();     // życie zostaje, ale walka zaczyna się od nowa
     this.snapCamera();
   }
 
@@ -2357,6 +2532,15 @@ class World {
     this.explode(e.cx, e.cy, ['P', 'R', 'G', 'y']);
     this.addScore(e.score, e, true);
     this.sfx('explode');
+    if (e === this.boss) this.bossDown(e);
+  }
+
+  // Strażnik pokonany: seria wybuchów, a na podłodze, gdzie stał, zostaje karta dostępu.
+  bossDown(b) {
+    for (const [dx, dy] of [[-9, -3], [9, 3], [0, -7], [-4, 6]]) this.explode(b.cx + dx, b.cy + dy, ['O', 'y', 'R', 'W']);
+    this.shake = 0.8;
+    this.sfx('bossdie');
+    this.items.push(new Item('key', Math.floor(b.cx / 16), Math.floor((b.y + b.h - 1) / 16)));
   }
 
   explode(cx, cy, colors) {
@@ -2398,6 +2582,11 @@ class World {
     if (x < c.tx - 16) c.tx = x + 16;
     if (y > c.ty + 10) c.ty = y - 10;
     if (y < c.ty - 24) c.ty = y + 24;
+    const b = this.boss;
+    if (b && !b.dead && b.awake) {                            // walka: cała arena (ze ścianami) na ekranie
+      const lo = b.arena.x0 - 16, hi = b.arena.x1 + 16 - CFG.VIEW_W;
+      c.tx = hi < lo ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, c.tx));
+    }
     c.tx = this.clampCam(c.tx, this.level.pw, CFG.VIEW_W);
     c.ty = this.clampCam(c.ty, this.level.ph, CFG.VIEW_H);
   }
@@ -2644,6 +2833,20 @@ const Sfx = {
         this.noise(0.6, { vol: 0.5, freq: 2500, slide: 60 });
         break;
       case 'checkpoint': this.seq([659, 988, 1319], 0.08, { vol: 0.25 }); break;
+      // strażnik (boss)
+      case 'roar':
+        this.tone(90, 0.9, { type: 'sawtooth', slide: 45, vol: 0.35 });
+        this.tone(135, 0.9, { type: 'square', slide: 60, vol: 0.12 });
+        this.noise(0.8, { vol: 0.3, freq: 900, slide: 100 });
+        break;
+      case 'clank': this.tone(1900, 0.05, { type: 'triangle', vol: 0.25 }); this.tone(2600, 0.08, { type: 'triangle', vol: 0.15, delay: 0.02 }); break;
+      case 'alarm': this.seq([880, 660, 880, 660], 0.09, { vol: 0.18 }); break;
+      case 'charge': this.tone(80, 0.5, { type: 'sawtooth', slide: 240, vol: 0.3 }); break;
+      case 'thud': this.tone(70, 0.3, { type: 'triangle', slide: 35, vol: 0.6 }); this.noise(0.3, { vol: 0.5, freq: 1200, slide: 60 }); break;
+      case 'bossdie':
+        for (let i = 0; i < 5; i++) this.noise(0.5, { vol: 0.5, freq: 3000 - i * 400, slide: 60, delay: i * 0.18 });
+        this.tone(400, 1.4, { type: 'sawtooth', slide: 30, vol: 0.25 });
+        break;
       case 'laser': this.tone(1800, 0.06, { slide: 1100, vol: 0.05 }); break;
       case 'exit': this.seq([523, 659, 784, 1047, 784, 1047], 0.08, { vol: 0.25 }); break;
       case 'jetOn': this.jetOn(); break;
@@ -2825,7 +3028,8 @@ const Render = {
   frame(w, alpha, time) {
     const S = this.S;
     const c = w.cam;
-    const cx = Math.round(c.prevX + (c.x - c.prevX) * alpha);
+    const sh = w.shake > 0 ? Math.round(Math.sin(time * 75) * Math.min(2, w.shake * 5)) : 0;   // wstrząs (boss)
+    const cx = Math.round(c.prevX + (c.x - c.prevX) * alpha) + sh;
     const cy = Math.round(c.prevY + (c.y - c.prevY) * alpha);
     this.world.style.transform = `translate3d(${-cx * S}px, ${-cy * S}px, 0)`;
     this.stars(cx, cy);
@@ -3047,10 +3251,10 @@ const UI = {
     return m;
   },
 
-  // Poziomy w dwóch kolumnach (po 8), pod nimi POWRÓT.
+  // Poziomy w dwóch kolumnach (lewa ma o jeden więcej przy nieparzystej liczbie), pod nimi POWRÓT.
   levels(unlocked, demo) {
     this.center(demo ? 'POKAZ' : 'WYBÓR POZIOMU', 10, 'yellow', 2);
-    const half = Math.ceil(LEVELS.length / 2), top = 40, step = 13;
+    const half = Math.ceil(LEVELS.length / 2), top = half > 8 ? 36 : 40, step = half > 8 ? 12 : 13;
     const items = LEVELS.map((l, i) => {
       const n = String(i + 1).padStart(2, ' ') + '. ';
       return i < unlocked ? { label: n + l.name } : { label: n + '??????', disabled: true };
@@ -3118,6 +3322,32 @@ const UI = {
       keys: keys.map(([k, label, x]) => ({ bit: DEMO_BIT[k], el: this.text(label, x, 180, 'dim'), lit: -1 })),
       goal: this.text('', 0, 180, 'cyan'),
     };
+  },
+
+  // Pasek życia strażnika (boss) u dołu pola gry; widać go tylko podczas walki.
+  bossBar() {
+    const el = document.createElement('div');
+    el.className = 'bossbar-wrap';
+    const back = document.createElement('div');
+    back.className = 'panel thin';
+    setVars(back, { '--x': 52, '--y': 161, '--pw': 216, '--ph': 15 });
+    el.appendChild(back);
+    el.appendChild(makeText('STRAŻNIK', 58, 163, 'red'));
+    const bar = document.createElement('div');
+    bar.className = 'bossbar';
+    setVars(bar, { '--x': 110, '--y': 166 });
+    bar.innerHTML = '<div></div>';
+    el.appendChild(bar);
+    this.add(el);
+    return { el, fill: bar.firstChild, v: -1, on: null };
+  },
+
+  updateBossBar(bb, w) {
+    const b = w.boss, on = !!b && !b.dead && b.awake;
+    if (bb.on !== on) { bb.on = on; bb.el.style.display = on ? '' : 'none'; }
+    if (!on) return;
+    const v = Math.round((b.hp / b.maxHp) * 150);
+    if (bb.v !== v) { bb.v = v; bb.fill.style.setProperty('--hw', v); }
   },
 
   updateDemoBar(bar, bot, w, time) {
@@ -3299,6 +3529,16 @@ const DEMO_RUNS = [
     1025, 1026, 384, 672, 304, 784, 1041, 2050, 256, 800, 1025, 306, 146, 1666, 1025, 306,
     786, 1026, 640, 4098, 1042, 1040, 15362, 256,
   ] },
+  // 17. DOK STARTOWY: 31.3 s
+  { goals: ["blaster", "boss", "key", "door"], runs: [
+    1024, 2050, 128, 898, 5154, 2178, 1042, 1040, 1025, 1026, 1024, 1042, 1040, 1042, 1026, 1024,
+    7170, 2066, 1024, 2050, 1040, 1026, 1024, 1026, 1024, 19458, 2048, 408, 1024, 23200, 2049, 1041,
+    2048, 1040, 4096, 2082, 688, 400, 1024, 1026, 1057, 5152, 1026, 1024, 433, 673, 1056, 2050,
+    2048, 1026, 2048, 1026, 2048, 1026, 1024, 1026, 1024, 3074, 1040, 3072, 433, 673, 1026, 5120,
+    2050, 1042, 1040, 1920, 160, 2082, 8224, 4130, 3104, 1025, 1024, 1025, 1024, 1025, 1024, 1025,
+    1024, 1025, 3072, 1040, 6144, 1040, 7168, 1025, 1040, 1024, 897, 2209, 7200, 2081, 1056, 2081,
+    1440, 6401, 1024, 10242, 402, 642, 1024, 10242, 128,
+  ] },
 ];
 </script>
 <script>/* js/demo.js */
@@ -3359,7 +3599,7 @@ const Demo = {
   },
 
   // Cel, do którego bot teraz zmierza (kolejność z nagrania): pierwszy jeszcze nieosiągnięty.
-  // 'turret@x,y' = zniszczyć działko stojące w polu (x, y).
+  // 'turret@x,y' = zniszczyć działko stojące w polu (x, y), 'boss' = pokonać strażnika.
   goal(goals, w) {
     const p = w.player;
     const done = g => {
@@ -3367,6 +3607,7 @@ const Demo = {
         const [tx, ty] = g.slice(7).split(',').map(Number);
         return !w.enemies.some(e => e instanceof Turret && Math.floor(e.x / 16) === tx && Math.floor(e.y / 16) === ty);
       }
+      if (g === 'boss') return !w.boss || w.boss.dead;
       return { blaster: p.hasGun, jetpack: p.hasJet, key: p.hasKey, door: w.finished }[g];
     };
     return goals.find(g => !done(g)) || 'door';
@@ -3375,7 +3616,8 @@ const Demo = {
   goalName(goal) { return DEMO_GOAL_NAMES[goal.split('@')[0]]; },
 };
 
-const DEMO_GOAL_NAMES = { blaster: 'BLASTER', jetpack: 'PLECAK', key: 'KARTA DOSTĘPU', door: 'WYJŚCIE', turret: 'DZIAŁKO' };
+const DEMO_GOAL_NAMES = { blaster: 'BLASTER', jetpack: 'PLECAK', key: 'KARTA DOSTĘPU', door: 'WYJŚCIE', turret: 'DZIAŁKO',
+  boss: 'STRAŻNIK' };
 </script>
 <script>/* js/game.js */
 'use strict';
@@ -3527,7 +3769,10 @@ STATES.intro = {
 // Gra. W pokazie klawisze bierzemy z nagrania bota, a Esc / Q / Enter kończy pokaz.
 STATES.play = {
   world: true,
-  enter() { if (this.sess.demo) this.botBar = UI.demoBar(); },
+  enter() {
+    if (this.sess.demo) this.botBar = UI.demoBar();
+    this.bossBar = this.world.boss ? UI.bossBar() : null;
+  },
   update(dt) {
     const demo = this.sess.demo;
     if (demo && Input.any('pause', 'quit', 'back', 'start')) { this.set('title'); return; }
@@ -3550,7 +3795,10 @@ STATES.play = {
     w.events.length = 0;
     if (this.exitT > 0 && (this.exitT -= dt) <= 0) this.set('tally');
   },
-  render() { if (this.sess.demo) UI.updateDemoBar(this.botBar, this.bot, this.world, this.time); },
+  render() {
+    if (this.sess.demo) UI.updateDemoBar(this.botBar, this.bot, this.world, this.time);
+    if (this.bossBar) UI.updateBossBar(this.bossBar, this.world);
+  },
 };
 
 STATES.pause = {
@@ -3618,7 +3866,7 @@ STATES.victory = {
   enter() {
     this.world = null; Render.clearWorld(); UI.showHud(false);
     UI.center('BRAWO!', 20, 'yellow', 3);
-    UI.center('ŚRUBKA URUCHOMIŁ MOSTEK KAPITAŃSKI.', 64, 'white');
+    UI.center('ŚRUBKA POKONAŁ STRAŻNIKA DOKU.', 64, 'white');
     UI.center('STACJA ORBITALNA ZNÓW DZIAŁA,', 78, 'white');
     UI.center('A NASZ ROBOT LECI DO DOMU.', 92, 'white');
     UI.center(`WYNIK: ${this.sess.score}`, 116, 'cyan', 2);

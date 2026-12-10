@@ -273,6 +273,105 @@ class Turret extends Enemy {
   }
 }
 
+// Strażnik doku (boss): duży robot na gąsienicach. Jeździ tylko po podłodze swojej areny – od ściany do ściany
+// (albo do znacznika ':'). Śpi, dopóki gracz nie wejdzie na arenę, a potem w kółko:
+//   jazda w stronę gracza → salwa nisko (od połowy życia: nisko, wysoko, nisko) → ostrzeżenie (oko świeci)
+//   → szarża do ściany → po uderzeniu chwilę stoi ogłuszony.
+// Niski pocisk trzeba przeskoczyć, pod wysokim – zostać na ziemi. Nad szarżującym strażnikiem da się przeskoczyć
+// (ma 20 px wysokości), a pomosty nad areną są poza jego zasięgiem. Pancerz z przodu odbija strzały:
+// trafia się go w plecy albo wtedy, gdy stoi ogłuszony. Po zniszczeniu zostawia kartę (world.js).
+class Boss extends Enemy {
+  constructor(tx, ty, level) {
+    super(tx * 16 + 2, ty * 16 - 4, 28, 20, CFG.BOSS.HP, CFG.SCORE.boss);
+    this.sheet = 'boss'; this.ox = -2; this.oy = -4;
+    this.maxHp = this.hp;
+    this.facing = -1; this.anim = 0; this.fireT = 0; this.volley = 0;
+    this.sleep();
+    let a = tx, b = tx;
+    while (!this.blocked(level, a - 1, ty)) a--;
+    while (!this.blocked(level, b + 1, ty)) b++;
+    this.arena = { x0: a * 16, x1: (b + 1) * 16 };          // tor jazdy w pikselach
+  }
+  blocked(L, tx, ty) {
+    return L.solid(tx, ty) || L.solid(tx, ty - 1) || L.marker(tx, ty) || !(L.solid(tx, ty + 1) || L.oneWay(tx, ty + 1));
+  }
+  get angry() { return this.hp <= this.maxHp / 2; }
+  get awake() { return this.state !== 'sleep'; }
+  go(state, t) { this.state = state; this.t = t; }
+  // strzał z przodu odbija się od pancerza (iskra, brzęk); z tyłu i w czasie ogłuszenia – trafienie
+  hit(w, shot) {
+    if (shot && this.state !== 'stun' && Math.sign(shot.vx) !== this.facing) {
+      w.spark(shot.vx > 0 ? shot.x + shot.w : shot.x, shot.y + 1);
+      w.sfx('clank');
+      return;
+    }
+    super.hit(w);
+  }
+  sleep() { this.go('sleep', 0); }                          // też po śmierci gracza: czeka, aż ten wróci na arenę
+
+  // jazda w granicach toru; true = dojechał do ściany
+  move(dt) {
+    const nx = this.x + this.vx * dt, a = this.arena;
+    if (nx < a.x0) { this.x = a.x0; return true; }
+    if (nx + this.w > a.x1) { this.x = a.x1 - this.w; return true; }
+    this.x = nx;
+    return false;
+  }
+
+  update(dt, w) {
+    const B = CFG.BOSS, pl = w.player, k = this.angry ? B.ANGRY : 1;
+    const face = () => { if (!pl.dead) this.facing = pl.cx < this.cx ? -1 : 1; };
+    this.save();
+    if (this.flash > 0) this.flash -= dt;
+    this.t -= dt; this.fireT -= dt;
+    this.vx = 0;
+    switch (this.state) {
+      case 'sleep':
+        if (!pl.dead && pl.cx > this.arena.x0 && pl.cx < this.arena.x1 && Math.abs(pl.cy - this.cy) < 80) {
+          face(); this.go('wake', B.WAKE_T);
+          w.sfx('roar'); w.shake = 0.5;
+        }
+        break;
+      case 'wake':
+        if (this.t <= 0) this.go('walk', B.WALK_T);
+        break;
+      case 'walk':
+        face();
+        if (Math.abs(pl.cx - this.cx) > 2) { this.vx = this.facing * B.WALK_V * k; this.move(dt); }   // stoi tylko pod robotem
+        if (this.t <= 0) { this.volley = 0; this.go('shoot', 0.2); }
+        break;
+      case 'shoot':
+        face();
+        if (this.t > 0) break;
+        if (this.volley < (this.angry ? 3 : 2)) {
+          const high = this.angry && this.volley === 1;
+          const floor = this.y + this.h;
+          w.spawnEBullet(this.facing > 0 ? this.x + this.w : this.x - 4, high ? floor - 24 : floor - 9, this.facing);
+          this.volley++; this.fireT = 0.12; this.t = B.SHOT_GAP;
+        } else {
+          face(); this.go('aim', B.AIM_T); w.sfx('alarm');
+        }
+        break;
+      case 'aim':                                           // kierunek szarży jest już ustalony
+        if (this.t <= 0) { this.go('charge', 0); w.sfx('charge'); }
+        break;
+      case 'charge':
+        this.vx = this.facing * B.CHARGE_V * k;
+        if (this.move(dt)) { this.vx = 0; this.go('stun', B.STUN_T); w.sfx('thud'); w.shake = 0.4; }
+        break;
+      case 'stun':
+        if (this.t <= 0) this.go('walk', B.WALK_T);
+        break;
+    }
+    if (this.vx) this.anim += dt * Math.abs(this.vx) / 30;
+    const tread = Math.floor(this.anim * 6) % 2;
+    const blink = Math.floor(this.t * 10) % 2;
+    this.flip = this.facing < 0;
+    this.frame = { sleep: 0, wake: 4 - 3 * blink, walk: 1 + tread, shoot: this.fireT > 0 ? 3 : 1,
+      aim: 4 - 3 * blink, charge: 5 + tread, stun: 7 }[this.state];
+  }
+}
+
 // ======================= pociski =======================
 class Shot extends Entity {
   constructor(x, y, dir) {
@@ -290,7 +389,7 @@ class Shot extends Entity {
     if (w.level.solid(Math.floor(fx / T), Math.floor((this.y + 1) / T))) { this.dead = true; w.spark(fx, this.y + 1); return; }
     if (this.dist > CFG.SHOT_RANGE) { this.dead = true; return; }
     for (const e of w.enemies) {
-      if (!e.dead && Phys.overlap(this, e)) { this.dead = true; e.hit(w); return; }
+      if (!e.dead && Phys.overlap(this, e)) { this.dead = true; e.hit(w, this); return; }
     }
   }
 }

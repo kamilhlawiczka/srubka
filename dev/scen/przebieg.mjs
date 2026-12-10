@@ -7,6 +7,7 @@ export default async function (t) {
 
   await t.open('#poziom=1');
   await t.eval(`localStorage.clear()`);
+  while (await t.eval(`Game.state === 'intro' && Game.t < 0.45`)) await t.sleep(50);   // wstęp przez 0,4 s ignoruje klawisze
   await t.tap('Space');
   await t.sleep(300);
   t.check((await st()).s === 'play', 'skok pomija ekran wstępu');
@@ -38,6 +39,7 @@ export default async function (t) {
 
   // B. śmierć na kolcach i odrodzenie
   await t.open('#poziom=1');
+  while (await t.eval(`Game.state === 'intro' && Game.t < 0.45`)) await t.sleep(50);   // wstęp przez 0,4 s ignoruje klawisze
   await t.tap('Space');
   await t.sleep(300);
   await tp(18, 8);                                         // nad dołem z kolcami

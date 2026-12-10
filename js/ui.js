@@ -121,10 +121,10 @@ const UI = {
     return m;
   },
 
-  // Poziomy w dwóch kolumnach (po 8), pod nimi POWRÓT.
+  // Poziomy w dwóch kolumnach (lewa ma o jeden więcej przy nieparzystej liczbie), pod nimi POWRÓT.
   levels(unlocked, demo) {
     this.center(demo ? 'POKAZ' : 'WYBÓR POZIOMU', 10, 'yellow', 2);
-    const half = Math.ceil(LEVELS.length / 2), top = 40, step = 13;
+    const half = Math.ceil(LEVELS.length / 2), top = half > 8 ? 36 : 40, step = half > 8 ? 12 : 13;
     const items = LEVELS.map((l, i) => {
       const n = String(i + 1).padStart(2, ' ') + '. ';
       return i < unlocked ? { label: n + l.name } : { label: n + '??????', disabled: true };
@@ -192,6 +192,32 @@ const UI = {
       keys: keys.map(([k, label, x]) => ({ bit: DEMO_BIT[k], el: this.text(label, x, 180, 'dim'), lit: -1 })),
       goal: this.text('', 0, 180, 'cyan'),
     };
+  },
+
+  // Pasek życia strażnika (boss) u dołu pola gry; widać go tylko podczas walki.
+  bossBar() {
+    const el = document.createElement('div');
+    el.className = 'bossbar-wrap';
+    const back = document.createElement('div');
+    back.className = 'panel thin';
+    setVars(back, { '--x': 52, '--y': 161, '--pw': 216, '--ph': 15 });
+    el.appendChild(back);
+    el.appendChild(makeText('STRAŻNIK', 58, 163, 'red'));
+    const bar = document.createElement('div');
+    bar.className = 'bossbar';
+    setVars(bar, { '--x': 110, '--y': 166 });
+    bar.innerHTML = '<div></div>';
+    el.appendChild(bar);
+    this.add(el);
+    return { el, fill: bar.firstChild, v: -1, on: null };
+  },
+
+  updateBossBar(bb, w) {
+    const b = w.boss, on = !!b && !b.dead && b.awake;
+    if (bb.on !== on) { bb.on = on; bb.el.style.display = on ? '' : 'none'; }
+    if (!on) return;
+    const v = Math.round((b.hp / b.maxHp) * 150);
+    if (bb.v !== v) { bb.v = v; bb.fill.style.setProperty('--hw', v); }
   },
 
   updateDemoBar(bar, bot, w, time) {

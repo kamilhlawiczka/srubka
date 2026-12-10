@@ -4,7 +4,7 @@
 > Możesz też zagrać online: **https://kamilhlawiczka.github.io/srubka/**
 ## Śrubka – platformówka w przeglądarce
 
-Mały robot Śrubka przywraca do działania stację orbitalną. Na każdym z 16 poziomów trzeba zdobyć kartę dostępu,
+Mały robot Śrubka przywraca do działania stację orbitalną. Na każdym z 17 poziomów trzeba zdobyć kartę dostępu,
 która otwiera wyjście; po drodze są znajdźki, wrogowie, lasery, kwas i ruchome platformy.
 
 Gra jest napisana od zera w HTML, CSS i JavaScripcie: bez bibliotek, bez budowania i bez plików graficznych ani dźwiękowych.
@@ -38,6 +38,13 @@ Działa też pad (Gamepad API, standardowy układ): A – skok, X – strzał, B
 - Karta dostępu otwiera wyjście; bez niej drzwi są zamknięte.
 - Znajdźki: nakrętka 50, kryształ 100, chip 250, zębatka 500 punktów. Zebranie wszystkich na poziomie daje bonus.
 - Wrogowie (punkty / liczba trafień): pełzak 200 / 1, dron 300 / 2, działko 500 / 3. Działko strzela, gdy widzi robota.
+- Na ostatnim poziomie kartę ma strażnik doku (boss, 5000 punktów, 24 trafienia). Budzi się, gdy robot wejdzie na arenę,
+  i powtarza cykl: jazda w stronę robota, salwa, ostrzeżenie (oko świeci na żółto), szarża do ściany, chwila ogłuszenia.
+  - Niskie kule trzeba przeskoczyć. Od połowy życia w salwie leci też kula wysoko: pod nią trzeba zostać na ziemi.
+  - Pancerz z przodu odbija strzały. Strażnika trafia się w plecy, np. po przeskoczeniu jego szarży,
+    albo wtedy, gdy po uderzeniu w ścianę stoi ogłuszony.
+  - Na pomostach nad areną strażnik robota nie dosięgnie, ale stamtąd nie da się go też trafić.
+  - Gdy robot zginie, strażnik zachowuje uszkodzenia i zasypia, dopóki robot nie wróci na arenę.
 - Dodatkowe życie co 20 000 punktów i z zielonych baterii; najwyżej 9 żyć.
 - Punkty kontrolne (słupki z lampką, która po dotknięciu zmienia kolor na zielony) zapamiętują miejsce odrodzenia.
 - Kanistry paliwa odnawiają się po kilku sekundach.
@@ -63,13 +70,14 @@ Działa też pad (Gamepad API, standardowy układ): A – skok, X – strzał, B
 | 13 | Kopalnia asteroidy | winda w skale, ciasne tunele, lot nad przepaścią |
 | 14 | Panele słoneczne | na zewnątrz: platformy, winda i działka nad pustką |
 | 15 | Rdzeń stacji | wszystko naraz: lasery w szybach, kwas, działka, plecak |
-| 16 | Mostek kapitański | finał |
+| 16 | Mostek kapitański | działka, lasery i kwas na jednym poziomie |
+| 17 | Dok startowy | finał: walka ze strażnikiem doku |
 
 ## Pokaz: bot przechodzi poziomy
 
 W menu wybierz **POKAZ: JAK PRZEJŚĆ** i poziom. Wszystkie poziomy są tu dostępne, także te jeszcze nieodblokowane.
 Robot przechodzi wybrany poziom sam, a potem kolejne. Pasek u dołu ekranu pokazuje klawisze, które bot właśnie wciska
-(← → ↑ ↓, SKOK, STRZAŁ, PLECAK), i jego bieżący cel: blaster, plecak, kartę albo wyjście.
+(← → ↑ ↓, SKOK, STRZAŁ, PLECAK), i jego bieżący cel: blaster, plecak, działko, strażnik, karta albo wyjście.
 Pokaz kończy Esc, Q, Enter albo Backspace. Pokaz nie zapisuje wyników i nie odblokowuje poziomów.
 
 ## Jak to jest zrobione
@@ -94,10 +102,16 @@ gdy w poprzednim kroku gracz był nad nimi.
 - drabiny, plecak z paliwem;
 - przenoszenie przez ruchome platformy.
 
+**Strażnik (boss)** (`Boss` w `js/entities.js`) to automat stanów z zegarem: sen → pobudka → jazda → salwa →
+ostrzeżenie → szarża → ogłuszenie → jazda… Tor jazdy wyznacza się przy wczytaniu poziomu: od miejsca startu w lewo
+i w prawo do ściany, znacznika `:` albo krawędzi podłogi. Jak wszystko w grze, strażnik nie używa losowości,
+więc nagranie bota odtwarza walkę zawsze tak samo.
+
 **Rysowanie blokami `<div>`.** Każdy kafelek, postać i znak napisu to `<div>` (litera to `<i>`) z tłem z arkusza grafiki.
 Położenie, klatkę i odmianę ustawiają zmienne CSS `--x --y --f --v`, a rozmiary liczy `calc()`.
 - **Skala:** `--s` to całkowita wielokrotność w pikselach urządzenia, z `image-rendering: pixelated`.
-- **Kamera:** przesuwa cały `#world` jednym `transform`.
+- **Kamera:** przesuwa cały `#world` jednym `transform`. W walce ze strażnikiem obejmuje całą arenę (ze ścianami),
+  żeby szarża nie zaczynała się poza ekranem; wstrząs ekranu dotyczy tylko obrazu.
 - **Animacje kafelków:** kwas, lasery i lampy animuje CSS po atrybutach `data-a2`/`data-a4` na `#world`, więc
   w każdej klatce nie trzeba dotykać tysięcy kafelków.
 - **Obiekty ruchome:** tworzone są w DOM przy pierwszym pokazaniu, a usuwane, gdy znikną z gry (`js/render.js`).
@@ -112,6 +126,8 @@ Symulacja ma stały krok i nie używa losowości, więc te same klawisze zawsze 
 - Bot klonuje cały świat gry (gracza, wrogów, pociski, lasery, platformy) i sprawdza, co się stanie po wciśnięciu
   danych klawiszy. Używa przy tym prawdziwego kodu gry (`World`, `Player`).
 - Poziom dzieli na etapy: najpierw potrzebny sprzęt (blaster, plecak), potem karta, na końcu wyjście.
+  Jeśli kartę ma strażnik, przed nią jest etap „pokonaj strażnika”. Pole karty wychodzi dopiero po walce,
+  bo karta zostaje tam, gdzie strażnik zginął.
   Z blasterem w ręku dochodzą etapy „zniszcz działko” dla działek leżących po drodze (z plecakiem „po drodze”
   liczy się także w locie), bo działko strzela robotowi w plecy, gdy ten czeka np. na platformę. Każdy etap przeszukuje algorytmem A*. Jeden ruch to 8 kroków symulacji z jednym zestawem klawiszy: bieg, skok krótki
   albo długi, drabina, zeskok, plecak, czekanie (także czekanie na platformę jako jeden długi ruch).
@@ -120,6 +136,11 @@ Symulacja ma stały krok i nie używa losowości, więc te same klawisze zawsze 
   pomosty, a z plecakiem lot w dowolną stronę. Jazda platformą i windą kosztuje tyle, ile naprawdę trwa,
   a podskakiwanie na jadącej platformie nie skraca drogi. Do tego kara za życie działek, na których linii
   strzału stoi robot.
+- W etapie „pokonaj strażnika” celem jest podłoga jego toru. Heurystyka to jego życie plus czas do najbliższej chwili,
+  w której da się go trafić: ogłuszenia albo szarży, gdy robot jest już za jego plecami. Bez tego drugiego składnika
+  heurystyka stałaby w miejscu przez cały cykl, w którym pancerz odbija strzały, a przeszukiwanie błądziłoby na ślepo.
+  Stan strażnika (faza i zegar) jest częścią stanu przeszukiwania, bo od niego zależy, co strażnik zrobi za chwilę.
+  Walka trwa kilka cykli, a postęp mierzą trafienia, nie droga, więc ten etap od razu szuka zachłannie (waga 6).
 - W etapie „zniszcz działko” celem nie jest pole działka, tylko pola, z których da się je trafić: ten sam rząd,
   w zasięgu blastera, bez ściany i skrzyni pomiędzy. Życie tego działka liczy się w heurystyce zawsze, nie tylko
   na jego linii strzału, bo inaczej bot unikałby jedynego miejsca, z którego może je zestrzelić.
@@ -143,7 +164,7 @@ style.css         skalowanie, warstwy, sprite'y, napisy, HUD
 js/config.js      wszystkie stałe: rozmiary, fizyka, punktacja
 js/art.js         paleta, klasa Pix, sprite'y rysowane ręcznie
 js/art_proc.js    kafelki proceduralne, font, logo
-js/levels.js      mapy 16 poziomów (do edycji w zwykłym edytorze)
+js/levels.js      mapy 17 poziomów (do edycji w zwykłym edytorze)
 js/level.js       mapa poziomu: typy pól, autotiling
 js/physics.js     kolizje prostokąt–siatka
 js/entities.js    gracz, wrogowie, pociski, przedmioty, drzwi, lasery, platformy, efekty
@@ -179,7 +200,9 @@ node dev/bot.js 4                          # tylko poziom 4 (pozostałe nagrania
 
 `dev/check.js` dla każdego poziomu sprawdza, czy z miejsca startu da się dojść do karty, wyjścia i wszystkich znajdziek.
 Używa prawdziwej fizyki gracza (`Player` z gry), przeszukując ruchy: chód, skoki, drabina, zeskok, plecak.
-Ruchome platformy przybliża pomostami wzdłuż ich trasy.
+Ruchome platformy przybliża pomostami wzdłuż ich trasy. Jeśli kartę ma strażnik, osiągalne musi być każde pole
+jego toru (karta zostaje tam, gdzie zginie); do tego test: strażnik śpi, dopóki robot nie wejdzie na arenę,
+a zniszczony zostawia kartę na podłodze.
 Potem każdy poziom przez 60 s dostaje losowe sterowanie, co ma wyłapać wyjątki. Sprawdza też,
 czy nagranie bota, odtworzone od startu, kończy się w drzwiach. Na koniec sprawdza, czy każdy znak napisów ma glif w foncie.
 
@@ -193,6 +216,7 @@ i sprawdza warunki (`t.check`). Kod wyjścia 1 oznacza wyjątek w scenariuszu, b
 | `przebieg.mjs` | karta → drzwi → podsumowanie → poziom 2; śmierć i odrodzenie; koniec gry → wpis do rekordów |
 | `poziomy.mjs` | drabina, blaster, plecak, platformy, lasery, działka; pauza i menu |
 | `ekrany.mjs` | zrzuty ekranu tytułowego, sterowania i wstępów |
+| `boss.mjs` | strażnik na poziomie 17: pobudka, kamera na arenie, pasek życia, pancerz z przodu, trafienia w plecy i w czasie ogłuszenia, salwa nisko i wysoko, karta po zniszczeniu |
 | `pokaz.mjs` | pokaz z menu: poziom 1 → podsumowanie → poziom 2, nic się nie zapisuje; każdy poziom z `#pokaz=N` dochodzi do wyjścia |
 
 Scenariusze teleportują robota w konkretne pola map, więc po zmianie poziomów trzeba poprawić w nich współrzędne.

@@ -25,7 +25,7 @@ const TILE_INFO = {
   '.': {},
 };
 
-const SPAWN_CHARS = new Set(['@', 'E', 'k', 'o', '*', '$', '&', 'G', 'J', 'F', 'L', 'C', 'c', 'd', 't', 'h', 'u']);
+const SPAWN_CHARS = new Set(['@', 'E', 'k', 'o', '*', '$', '&', 'G', 'J', 'F', 'L', 'C', 'c', 'd', 't', 'B', 'h', 'u']);
 
 class Level {
   constructor(def, index) {

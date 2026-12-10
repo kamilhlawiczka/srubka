@@ -112,6 +112,14 @@ body { display: grid; place-items: center; }
 }
 .fuel > div { width: calc(var(--fw, 74) * 1px * var(--s)); height: 100%; background: #ffd34d; }
 .fuel.low > div { background: #f0484f; }
+/* pasek życia strażnika (boss) */
+.bossbar {
+  position: absolute;
+  left: calc(var(--x) * 1px * var(--s)); top: calc(var(--y) * 1px * var(--s));
+  width: calc(152px * var(--s)); height: calc(5px * var(--s));
+  background: #262335; border: calc(1px * var(--s)) solid #6b6f8e;
+}
+.bossbar > div { width: calc(var(--hw, 150) * 1px * var(--s)); height: 100%; background: #f0484f; }
 /* pasek trybu pokazowego u dołu ekranu */
 .demobar {
   position: absolute; left: 0; top: calc(178px * var(--s));

@@ -472,6 +472,40 @@ function recolor(p, from, to) {
   return q;
 }
 
+// Strażnik doku (boss): 32×24, przodem w prawo. Prostokąt kolizji to x 2–29, y 4–23 (nad nim tylko antena).
+// opt: eye – kolor oka, lamp – lampa na antenie, tread – faza gąsienic (0/1), muzzle – błysk z działa,
+// smoke – dym z tyłu (szarża), stun – zgaszone oko i iskry.
+function bossFrame(opt = {}) {
+  const p = new Pix(32, 24);
+  const eye = opt.eye || 'R';
+  const dots = (list, c) => list.forEach(([x, y]) => p.set(x, y, c));
+  // antena z lampą
+  p.vline(7, 1, 4, 'h').rect(6, 0, 3, 2, opt.lamp || 'r');
+  // kadłub: jasny wierzch, ciemniejszy spód, nity, pas ostrzegawczy
+  p.rect(3, 5, 17, 12, 'G').hline(4, 19, 5, 'h').vline(3, 6, 16, 'g').rect(3, 13, 22, 4, 'g');
+  dots([[5, 7], [10, 7], [15, 7]], 'h');
+  for (let x = 3; x < 26; x++) p.set(x, 12, (x >> 1) % 2 ? 'y' : 'K');
+  p.rect(5, 9, 3, 2, 'r');                                  // tylne światło
+  // kabina ze ściętym przodem: pancerne „czoło”, wąski wizjer, kratka
+  for (let y = 3; y < 12; y++) p.hline(17, Math.min(28, 22 + y), y, 'G');
+  p.hline(17, 24, 3, 'h');
+  for (let y = 5; y < 7; y++) p.hline(19, Math.min(28, 22 + y), y, 'g');
+  p.rect(20, 7, 9, 2, 'K').hline(23, 27, 7, eye).hline(24, 27, 8, eye);
+  if (!opt.stun) p.set(27, 7, 'W');
+  dots([[22, 10], [24, 10], [26, 10]], 'K');
+  // działo nisko z przodu
+  p.rect(24, 13, 6, 3, 'g').hline(24, 29, 13, 'h');
+  dots([[30, 14]], 'K');
+  if (opt.muzzle) { p.rect(30, 12, 2, 5, 'y'); p.rect(31, 13, 1, 3, 'Y'); }
+  // gąsienice: obudowa, koła, bieżnik przesuwany o fazę
+  p.rect(2, 17, 28, 6, 'K').hline(3, 28, 17, 'g').hline(3, 28, 22, 'k');
+  for (let i = 0; i < 5; i++) { p.rect(4 + i * 5, 19, 3, 2, 'G'); p.set(5 + i * 5, 19, 'h'); }
+  for (let x = 3; x < 29; x++) if ((x + (opt.tread ? 2 : 0)) % 4 === 0) { p.set(x, 17, 'h'); p.set(x, 22, 'g'); }
+  if (opt.smoke) { p.rect(0, 13, 2, 2, 'g'); dots([[1, 11], [0, 16]], 'G'); }
+  if (opt.stun) { dots([[12, 2], [21, 1]], 'y'); dots([[16, 1]], 'C'); dots([[14, 3]], 'W'); }
+  return p.outline('k');
+}
+
 // Arkusze z postaciami i przedmiotami. Część proceduralną dopisuje art_proc.js.
 const ART = { sheets: {} };
 
@@ -490,6 +524,12 @@ ART.buildSprites = function () {
   S.crawler = makeSheet([spr('crawlerA'), spr('crawlerB')]);
   S.drone = makeSheet([spr('droneA'), spr('droneB')]);
   S.turret = makeSheet([spr('turretA'), spr('turretB')]);
+  // klatki strażnika: 0 sen, 1–2 jazda, 3 strzał, 4 ostrzeżenie, 5–6 szarża, 7 ogłuszenie
+  S.boss = makeSheet([
+    bossFrame({ eye: 'g', lamp: 'g' }), bossFrame(), bossFrame({ tread: 1 }), bossFrame({ muzzle: true }),
+    bossFrame({ eye: 'Y', lamp: 'R' }), bossFrame({ eye: 'Y', lamp: 'R', smoke: true }),
+    bossFrame({ eye: 'Y', lamp: 'R', smoke: true, tread: 1 }), bossFrame({ eye: 'K', lamp: 'g', stun: true }),
+  ]);
   S.shot = makeSheet([spr('shotA', false), spr('shotB', false)]);
   S.ebullet = makeSheet([spr('ebulletA', false), spr('ebulletB', false)]);
   for (const n of ['nut', 'crystal', 'chip', 'gear', 'key', 'blaster', 'jetpack', 'life']) {

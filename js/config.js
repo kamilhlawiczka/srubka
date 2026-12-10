@@ -36,10 +36,15 @@ const CFG = Object.freeze({
   PLATFORM_V: 32,
   LASER_PERIOD: 3.0, LASER_ON: 1.3, LASER_WARN: 0.45,
   FUEL_RESPAWN: 8,
+  // strażnik (boss): budzi się, gdy gracz wejdzie na arenę; od połowy życia jest szybszy i strzela też wysoko
+  BOSS: Object.freeze({
+    HP: 24, WALK_V: 30, CHARGE_V: 150, ANGRY: 1.25,  // ANGRY mnoży prędkości od połowy życia
+    WAKE_T: 1.2, WALK_T: 1.8, SHOT_GAP: 0.45, AIM_T: 0.7, STUN_T: 1.4,
+  }),
 
   SCORE: Object.freeze({
     nut: 50, crystal: 100, chip: 250, gear: 500, key: 1000,
-    crawler: 200, drone: 300, turret: 500,
+    crawler: 200, drone: 300, turret: 500, boss: 5000,
   }),
   LEVEL_BONUS: 1000,                 // × numer poziomu
   ALL_BONUS: 2000,                   // za zebranie wszystkich znajdziek

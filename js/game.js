@@ -147,7 +147,10 @@ STATES.intro = {
 // Gra. W pokazie klawisze bierzemy z nagrania bota, a Esc / Q / Enter kończy pokaz.
 STATES.play = {
   world: true,
-  enter() { if (this.sess.demo) this.botBar = UI.demoBar(); },
+  enter() {
+    if (this.sess.demo) this.botBar = UI.demoBar();
+    this.bossBar = this.world.boss ? UI.bossBar() : null;
+  },
   update(dt) {
     const demo = this.sess.demo;
     if (demo && Input.any('pause', 'quit', 'back', 'start')) { this.set('title'); return; }
@@ -170,7 +173,10 @@ STATES.play = {
     w.events.length = 0;
     if (this.exitT > 0 && (this.exitT -= dt) <= 0) this.set('tally');
   },
-  render() { if (this.sess.demo) UI.updateDemoBar(this.botBar, this.bot, this.world, this.time); },
+  render() {
+    if (this.sess.demo) UI.updateDemoBar(this.botBar, this.bot, this.world, this.time);
+    if (this.bossBar) UI.updateBossBar(this.bossBar, this.world);
+  },
 };
 
 STATES.pause = {
@@ -238,7 +244,7 @@ STATES.victory = {
   enter() {
     this.world = null; Render.clearWorld(); UI.showHud(false);
     UI.center('BRAWO!', 20, 'yellow', 3);
-    UI.center('ŚRUBKA URUCHOMIŁ MOSTEK KAPITAŃSKI.', 64, 'white');
+    UI.center('ŚRUBKA POKONAŁ STRAŻNIKA DOKU.', 64, 'white');
     UI.center('STACJA ORBITALNA ZNÓW DZIAŁA,', 78, 'white');
     UI.center('A NASZ ROBOT LECI DO DOMU.', 92, 'white');
     UI.center(`WYNIK: ${this.sess.score}`, 116, 'cyan', 2);

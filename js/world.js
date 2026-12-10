@@ -1,7 +1,8 @@
 'use strict';
 /* Śrubka – świat jednego poziomu: obiekty, krok symulacji, kamera.
    Nie zna DOM-u ani dźwięku: wszystko, co ma usłyszeć albo zobaczyć reszta gry,
-   wrzuca do kolejki events ({type: 'sfx'|'score'|'life'|'key'|'died'|'exit', ...}). */
+   wrzuca do kolejki events ({type: 'sfx'|'score'|'life'|'key'|'died'|'exit', ...}).
+   shake – czas wstrząsu ekranu (tylko obraz; na rozgrywkę nie wpływa). */
 
 class World {
   constructor(levelIndex) {
@@ -10,7 +11,7 @@ class World {
     this.events = [];
     this.enemies = []; this.items = []; this.platforms = []; this.lasers = []; this.checkpoints = [];
     this.shots = []; this.ebullets = []; this.fx = [];
-    this.door = null;
+    this.door = null; this.boss = null; this.shake = 0;
     this.totalTreasure = 0; this.treasure = 0;
     this.deathT = 0; this.finished = false;
 
@@ -26,6 +27,7 @@ class World {
       else if (ch === 'c') this.enemies.push(new Crawler(tx, ty));
       else if (ch === 'd') this.enemies.push(new Drone(tx, ty));
       else if (ch === 't') this.enemies.push(new Turret(tx, ty));
+      else if (ch === 'B') this.enemies.push(this.boss = new Boss(tx, ty, L));
       else if (ch === 'h') this.platforms.push(new Platform(tx, ty, 'x'));
       else if (ch === 'u') this.platforms.push(new Platform(tx, ty, 'y'));
     }
@@ -46,6 +48,7 @@ class World {
 
   update(dt, inp) {
     this.time += dt;
+    if (this.shake > 0) this.shake -= dt;
     for (const p of this.platforms) p.update(dt, this);
     this.player.update(dt, inp, this);
     for (const e of this.enemies) e.update(dt, this);
@@ -161,6 +164,7 @@ class World {
     const r = this.respawnPoint;
     this.player.respawnAt(r.x, r.y);
     this.shots = []; this.ebullets = [];
+    if (this.boss && !this.boss.dead) this.boss.sleep();     // życie zostaje, ale walka zaczyna się od nowa
     this.snapCamera();
   }
 
@@ -168,6 +172,15 @@ class World {
     this.explode(e.cx, e.cy, ['P', 'R', 'G', 'y']);
     this.addScore(e.score, e, true);
     this.sfx('explode');
+    if (e === this.boss) this.bossDown(e);
+  }
+
+  // Strażnik pokonany: seria wybuchów, a na podłodze, gdzie stał, zostaje karta dostępu.
+  bossDown(b) {
+    for (const [dx, dy] of [[-9, -3], [9, 3], [0, -7], [-4, 6]]) this.explode(b.cx + dx, b.cy + dy, ['O', 'y', 'R', 'W']);
+    this.shake = 0.8;
+    this.sfx('bossdie');
+    this.items.push(new Item('key', Math.floor(b.cx / 16), Math.floor((b.y + b.h - 1) / 16)));
   }
 
   explode(cx, cy, colors) {
@@ -209,6 +222,11 @@ class World {
     if (x < c.tx - 16) c.tx = x + 16;
     if (y > c.ty + 10) c.ty = y - 10;
     if (y < c.ty - 24) c.ty = y + 24;
+    const b = this.boss;
+    if (b && !b.dead && b.awake) {                            // walka: cała arena (ze ścianami) na ekranie
+      const lo = b.arena.x0 - 16, hi = b.arena.x1 + 16 - CFG.VIEW_W;
+      c.tx = hi < lo ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, c.tx));
+    }
     c.tx = this.clampCam(c.tx, this.level.pw, CFG.VIEW_W);
     c.ty = this.clampCam(c.ty, this.level.ph, CFG.VIEW_H);
   }
