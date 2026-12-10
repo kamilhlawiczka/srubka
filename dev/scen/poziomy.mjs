@@ -1,4 +1,4 @@
-// Poziomy 2–6: drabina, blaster, plecak, platformy, lasery, działka; pauza i menu.
+// Poziomy 2–5 i 16: drabina, blaster, plecak, platformy, lasery, działka; pauza i menu.
 // Współrzędne pól dotyczą map z js/levels.js – po zmianie poziomów trzeba je poprawić.
 export default async function (t) {
   const P = `Game.world.player`;
@@ -75,14 +75,14 @@ export default async function (t) {
   await t.sleep(500);
   await t.shot('poziomy_l5');
 
-  // ---- poziom 6: działko strzela, gdy widzi robota
-  await start(6);
+  // ---- poziom 16 (MOSTEK KAPITAŃSKI): działko strzela, gdy widzi robota
+  await start(16);
   await god();
   await tp(27, 20);                                        // 7 pól na prawo od działka
   let seen = 0;
   for (let i = 0; i < 30; i++) { seen = Math.max(seen, await t.eval(`Game.world.ebullets.length`)); await t.sleep(100); }
   t.check(seen > 0, 'działko wystrzeliło w stronę robota');
-  await t.shot('poziomy_l6');
+  await t.shot('poziomy_l16');
 
   // ---- pauza i menu
   await t.tap('Escape');

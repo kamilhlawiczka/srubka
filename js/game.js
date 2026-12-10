@@ -104,6 +104,8 @@ STATES.levels = {
     const m = this.m;
     if (Input.hit('up')) m.move(-1);
     if (Input.hit('down')) m.move(1);
+    if (Input.hit('left')) m.side(-1);
+    if (Input.hit('right')) m.side(1);
     if (Input.any('pause', 'back')) { this.set('title'); return; }
     if (Input.any('start', 'jump')) {
       Sfx.play('select');

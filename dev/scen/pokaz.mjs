@@ -21,6 +21,11 @@ export default async function (t) {
   t.check(await t.eval(`Game.state === 'levels' && Game.demoMenu`), 'menu: wybór poziomu do pokazu');
   t.check(await t.eval(`Game.m.items.every(it => !it.disabled)`), 'w pokazie dostępne są wszystkie poziomy');
   await t.shot('pokaz_poziomy');
+  const half = Math.ceil(await t.eval('LEVELS.length') / 2);
+  await t.tap('ArrowRight'); await t.sleep(100);
+  t.check(await t.eval('Game.m.sel') === half, `→ przechodzi do drugiej kolumny (poziom ${half + 1})`);
+  await t.tap('ArrowLeft'); await t.sleep(100);
+  t.check(await t.eval('Game.m.sel') === 0, '← wraca do poziomu 1');
   await t.tap('Enter');
   s = await until(s => s.s === 'play', 5000);
   t.check(s.s === 'play' && s.demo && s.lvl === 0, 'pokaz poziomu 1 sam przechodzi do gry');
@@ -38,14 +43,16 @@ export default async function (t) {
   t.check((await st()).s === 'title', 'Esc kończy pokaz i wraca do menu');
 
   // ---- każdy poziom od adresu #pokaz=N
-  for (let n = 1; n <= 6; n++) {
+  const count = await t.eval('LEVELS.length');
+  for (let n = 1; n <= count; n++) {
     await t.open('#pokaz=' + n);
     s = await until(s => s.s === 'play', 5000);
     const total = s.frames;
     s = await until(s => s.s === 'play' && s.frame > total / 2, 60000);
     await t.shot('pokaz_poziom' + n);
     s = await until(s => s.s !== 'play', 60000);
-    t.check(s.s === 'tally' && s.lives === 3 && s.lvl === n - 1,
-      `poziom ${n}: bot dochodzi do wyjścia (${s.s}, życia: ${s.lives}, nagranie ${(total / 60).toFixed(1)} s)`);
+    // życia: 3 na start; więcej, jeśli bot po drodze zebrał dodatkowe życie (np. na poziomie 11)
+    t.check(s.s === 'tally' && s.lives >= 3 && s.lvl === n - 1,
+      `poziom ${n}: bot dochodzi do wyjścia bez straty życia (${s.s}, życia: ${s.lives}, nagranie ${(total / 60).toFixed(1)} s)`);
   }
 }

@@ -36,11 +36,15 @@ class Level {
     this.h = rows.length;
     this.w = Math.max(...rows.map(r => r.length));
     this.grid = rows.map(r => r.padEnd(this.w, '.').split(''));
+    for (let ty = 0; ty < this.h; ty++) for (let tx = 0; tx < this.w; tx++) {
+      const ch = this.grid[ty][tx];
+      if (!(ch in TILE_INFO) && !SPAWN_CHARS.has(ch)) throw new Error(`poziom ${index + 1}: nieznany znak '${ch}' w (${tx},${ty})`);
+    }
+    this.open = this.grid.map((r, ty) => r.map((ch, tx) => this.openBg(tx, ty)));
     this.spawns = [];
     for (let ty = 0; ty < this.h; ty++) for (let tx = 0; tx < this.w; tx++) {
       const ch = this.grid[ty][tx];
-      if (SPAWN_CHARS.has(ch)) { this.spawns.push({ ch, tx, ty }); this.grid[ty][tx] = '.'; }
-      else if (!(ch in TILE_INFO)) throw new Error(`poziom ${index + 1}: nieznany znak '${ch}' w (${tx},${ty})`);
+      if (SPAWN_CHARS.has(ch)) { this.spawns.push({ ch, tx, ty }); this.grid[ty][tx] = this.open[ty][tx] ? ',' : '.'; }
     }
     const starts = this.spawns.filter(s => s.ch === '@');
     if (starts.length !== 1) throw new Error(`poziom ${index + 1}: musi być dokładnie jeden start '@'`);
@@ -110,13 +114,35 @@ class Level {
     return out;
   }
 
-  // Poziome odcinki tylnej ściany: wszystkie pola oprócz ',' i okien. Jeden <div> na odcinek.
+  // Czy za polem widać gwiazdy (bez tylnej ściany). ',' i okna – tak, '.' i ściany – nie.
+  // Pozostałe pola (pomost, drabina, kolce, rura, znacznik, obiekty…) biorą tło od najbliższego pola '.' albo ','
+  // w tym samym wierszu, a gdy go tam nie ma – w kolumnie. Dzięki temu pomost czy nakrętka w kosmosie
+  // nie mają za sobą kwadratu ściany.
+  openBg(tx, ty) {
+    const g = this.grid, ch = g[ty][tx];
+    if (ch === '.' || ch === ',' || (TILE_INFO[ch] && (TILE_INFO[ch].space || TILE_INFO[ch].solid))) return !!(TILE_INFO[ch] && TILE_INFO[ch].space);
+    const look = (dx, dy) => {
+      for (let k = 1, x = tx + dx, y = ty + dy; x >= 0 && y >= 0 && x < this.w && y < this.h; k++, x += dx, y += dy) {
+        const c = g[y][x];
+        if (c === '.' || c === ',') return { k, open: c === ',' };
+        if (TILE_INFO[c] && TILE_INFO[c].solid) return null;
+      }
+      return null;
+    };
+    for (const [a, b] of [[look(-1, 0), look(1, 0)], [look(0, -1), look(0, 1)]]) {
+      const best = a && b ? (a.k === b.k ? { open: a.open && b.open } : a.k < b.k ? a : b) : a || b;
+      if (best) return best.open;
+    }
+    return false;
+  }
+
+  // Poziome odcinki tylnej ściany: wszystkie pola oprócz otwartych (openBg). Jeden <div> na odcinek.
   backWallRuns() {
     const runs = [];
     for (let ty = 0; ty < this.h; ty++) {
       let start = -1;
       for (let tx = 0; tx <= this.w; tx++) {
-        const open = tx === this.w || TILE_INFO[this.grid[ty][tx]].space;
+        const open = tx === this.w || this.open[ty][tx];
         if (!open && start < 0) start = tx;
         if (open && start >= 0) { runs.push({ tx: start, ty, len: tx - start }); start = -1; }
       }

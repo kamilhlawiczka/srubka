@@ -36,22 +36,36 @@ const UI = {
 
   sprite(sheet, x, y, f, v) { return this.add(Gfx.sprite(sheet, x, y, f, v)); },
 
-  // Menu: lista napisów; wybrany jest żółty i ma strzałkę.
+  // Menu: lista napisów jedna pod drugą, wyśrodkowana; wybrany jest żółty i ma strzałkę.
   menu(items, y, step = 14) {
-    const m = { sel: 0, els: [], items };
     const w = Math.max(...items.map(s => textWidth(s.label || s)));
     const x = Math.round((CFG.SCREEN_W - w) / 2);
-    items.forEach((it, i) => m.els.push(this.text(it.label || it, x, y + i * step, it.disabled ? 'dim' : 'white')));
-    m.arrow = this.text('→', x - 12, y, 'yellow');
+    return this.menuAt(items, items.map((_, i) => [x, y + i * step]));
+  },
+
+  // Menu z napisami w podanych miejscach pos[i] = [x, y], np. w dwóch kolumnach.
+  // move(±1) – poprzednia / następna pozycja, side(±1) – najbliższa pozycja w kolumnie obok.
+  menuAt(items, pos) {
+    const m = { sel: 0, els: [], items };
+    items.forEach((it, i) => m.els.push(this.text(it.label || it, pos[i][0], pos[i][1], it.disabled ? 'dim' : 'white')));
+    m.arrow = this.text('→', pos[0][0] - 12, pos[0][1], 'yellow');
     m.set = sel => {
       m.sel = sel;
       m.els.forEach((el, i) => el.className = 'txt c-' + (items[i].disabled ? 'dim' : i === sel ? 'yellow' : 'white'));
-      m.arrow.style.setProperty('--y', y + sel * step);
+      m.arrow.style.setProperty('--x', pos[sel][0] - 12);
+      m.arrow.style.setProperty('--y', pos[sel][1]);
     };
+    const go = s => { if (s !== m.sel) { m.set(s); Sfx.play('menu'); } };
     m.move = d => {
       let s = m.sel;
       do { s = (s + d + items.length) % items.length; } while (items[s].disabled && s !== m.sel);
-      if (s !== m.sel) { m.set(s); Sfx.play('menu'); }
+      go(s);
+    };
+    m.side = d => {
+      const [x, y] = pos[m.sel];
+      const near = items.map((_, i) => i).filter(i => !items[i].disabled && Math.sign(pos[i][0] - x) === d)
+        .sort((a, b) => Math.abs(pos[a][1] - y) - Math.abs(pos[b][1] - y) || Math.abs(pos[a][0] - x) - Math.abs(pos[b][0] - x));
+      if (near.length) go(near[0]);
     };
     m.set(0);
     return m;
@@ -107,13 +121,20 @@ const UI = {
     return m;
   },
 
+  // Poziomy w dwóch kolumnach (po 8), pod nimi POWRÓT.
   levels(unlocked, demo) {
-    this.center(demo ? 'POKAZ' : 'WYBÓR POZIOMU', 16, 'yellow', 2);
-    const items = LEVELS.map((l, i) => i < unlocked
-      ? { label: `${i + 1}. ${l.name}` } : { label: `${i + 1}. ??????`, disabled: true });
+    this.center(demo ? 'POKAZ' : 'WYBÓR POZIOMU', 10, 'yellow', 2);
+    const half = Math.ceil(LEVELS.length / 2), top = 40, step = 13;
+    const items = LEVELS.map((l, i) => {
+      const n = String(i + 1).padStart(2, ' ') + '. ';
+      return i < unlocked ? { label: n + l.name } : { label: n + '??????', disabled: true };
+    });
     items.push({ label: 'POWRÓT' });
-    const m = this.menu(items, 52, 14);
-    this.center(demo ? 'BOT PRZEJDZIE POZIOM I KOLEJNE' : 'NOWE POZIOMY ODBLOKOWUJESZ, PRZECHODZĄC GRĘ', 170, 'dim');
+    const pos = items.map((_, i) => i < LEVELS.length
+      ? [i < half ? 22 : 170, top + (i % half) * step]
+      : [Math.round((CFG.SCREEN_W - textWidth('POWRÓT')) / 2), top + half * step + 6]);
+    const m = this.menuAt(items, pos);
+    this.center(demo ? 'BOT PRZEJDZIE POZIOM I KOLEJNE' : 'NOWE POZIOMY ODBLOKOWUJESZ, PRZECHODZĄC GRĘ', 172, 'dim');
     return m;
   },
 

@@ -4,7 +4,7 @@
 > Możesz też zagrać online: **https://kamilhlawiczka.github.io/srubka/**
 ## Śrubka – platformówka w przeglądarce
 
-Mały robot Śrubka przywraca do działania stację orbitalną. Na każdym z 6 poziomów trzeba zdobyć kartę dostępu,
+Mały robot Śrubka przywraca do działania stację orbitalną. Na każdym z 16 poziomów trzeba zdobyć kartę dostępu,
 która otwiera wyjście; po drodze są znajdźki, wrogowie, lasery, kwas i ruchome platformy.
 
 Gra jest napisana od zera w HTML, CSS i JavaScripcie: bez bibliotek, bez budowania i bez plików graficznych ani dźwiękowych.
@@ -41,8 +41,29 @@ Działa też pad (Gamepad API, standardowy układ): A – skok, X – strzał, B
 - Dodatkowe życie co 20 000 punktów i z zielonych baterii; najwyżej 9 żyć.
 - Punkty kontrolne (słupki z lampką, która po dotknięciu zmienia kolor na zielony) zapamiętują miejsce odrodzenia.
 - Kanistry paliwa odnawiają się po kilku sekundach.
-- Przejście poziomu odblokowuje następny w menu „Wybór poziomu”; 8 najlepszych wyników zapisuje się w przeglądarce
-  (`localStorage`, klucze `srubka.*`).
+- Przejście poziomu odblokowuje następny w menu „Wybór poziomu” (poziomy są w dwóch kolumnach, ← → zmienia kolumnę);
+  8 najlepszych wyników zapisuje się w przeglądarce (`localStorage`, klucze `srubka.*`).
+
+## Poziomy
+
+| | Poziom | Co nowego |
+|---|---|---|
+| 1 | Śluza wejściowa | karta i wyjście, pomosty, kolce |
+| 2 | Magazyn | drabiny, blaster, pełzaki, dron |
+| 3 | Hangar | plecak odrzutowy, platformy nad kwasem |
+| 4 | Reaktor | lasery, działko, punkty kontrolne |
+| 5 | Kanały chłodzenia | skała, kolce, kanistry paliwa, winda |
+| 6 | Laboratorium | zeskok przez pomosty (↓ + skok) |
+| 7 | Hydroponika | piętra z pomostów, platforma nad kwasem, skoki po słupkach |
+| 8 | Szyb windy | poziom w pionie: winda, schody z pomostów, drony, działko przy wyjściu |
+| 9 | Zbrojownia | cztery działka; skrzynie zasłaniają przed kulami |
+| 10 | Zsyp odpadów | bez blastera; kolce na suficie, więc nad pełzakami trzeba skakać nisko |
+| 11 | Maszt anteny | na zewnątrz stacji: plecak, wysięgniki, dziura w poszyciu |
+| 12 | Serwerownia | ciągi laserów gasnących po kolei |
+| 13 | Kopalnia asteroidy | winda w skale, ciasne tunele, lot nad przepaścią |
+| 14 | Panele słoneczne | na zewnątrz: platformy, winda i działka nad pustką |
+| 15 | Rdzeń stacji | wszystko naraz: lasery w szybach, kwas, działka, plecak |
+| 16 | Mostek kapitański | finał |
 
 ## Pokaz: bot przechodzi poziomy
 
@@ -91,14 +112,23 @@ Symulacja ma stały krok i nie używa losowości, więc te same klawisze zawsze 
 - Bot klonuje cały świat gry (gracza, wrogów, pociski, lasery, platformy) i sprawdza, co się stanie po wciśnięciu
   danych klawiszy. Używa przy tym prawdziwego kodu gry (`World`, `Player`).
 - Poziom dzieli na etapy: najpierw potrzebny sprzęt (blaster, plecak), potem karta, na końcu wyjście.
-  Z blasterem w ręku dochodzą etapy „zniszcz działko” dla działek leżących po drodze, bo działko strzela robotowi
-  w plecy, gdy ten czeka np. na platformę. Każdy etap przeszukuje algorytmem A*. Jeden ruch to 8 kroków symulacji z jednym zestawem klawiszy: bieg, skok krótki
+  Z blasterem w ręku dochodzą etapy „zniszcz działko” dla działek leżących po drodze (z plecakiem „po drodze”
+  liczy się także w locie), bo działko strzela robotowi w plecy, gdy ten czeka np. na platformę. Każdy etap przeszukuje algorytmem A*. Jeden ruch to 8 kroków symulacji z jednym zestawem klawiszy: bieg, skok krótki
   albo długi, drabina, zeskok, plecak, czekanie (także czekanie na platformę jako jeden długi ruch).
   Strzał jest odruchem: bot strzela, gdy wróg jest przed nim na linii strzału.
 - Heurystyka to odległość do celu po siatce kafelków z przybliżoną fizyką: skok najwyżej 2 pola w górę, drabiny,
-  pomosty, jazda platformą, a z plecakiem lot w dowolną stronę.
+  pomosty, a z plecakiem lot w dowolną stronę. Jazda platformą i windą kosztuje tyle, ile naprawdę trwa,
+  a podskakiwanie na jadącej platformie nie skraca drogi. Do tego kara za życie działek, na których linii
+  strzału stoi robot.
+- W etapie „zniszcz działko” celem nie jest pole działka, tylko pola, z których da się je trafić: ten sam rząd,
+  w zasięgu blastera, bez ściany i skrzyni pomiędzy. Życie tego działka liczy się w heurystyce zawsze, nie tylko
+  na jego linii strzału, bo inaczej bot unikałby jedynego miejsca, z którego może je zestrzelić.
+- Czekanie na platformę liczy się w przeszukiwaniu jak jeden zwykły ruch. Gdyby liczyło się w całości,
+  A* najpierw sprawdzałby każdy skok w miejscu, jaki da się w tym czasie wykonać.
 - Ruch, po którym robot ginie, odpada. Od dronów bot trzyma margines 1,5 px, bo ich falowanie liczy `Math.sin`,
   a ta funkcja w różnych przeglądarkach może się różnić na ostatnim bicie.
+- Cel etapu zalicza się dopiero wtedy, gdy robot może z tego miejsca przeżyć jeszcze kilka ruchów. Karta wzięta
+  w skoku między dwoma pełzakami pod kolcami byłaby pułapką, z której następny etap nie miałby wyjścia.
 - Gotowe nagranie bot odtwarza jeszcze raz od startu poziomu, tak jak gra. Potem zapisuje je w `js/demo_data.js`
   jako odcinki „klawisze × liczba kroków”.
 
@@ -113,7 +143,7 @@ style.css         skalowanie, warstwy, sprite'y, napisy, HUD
 js/config.js      wszystkie stałe: rozmiary, fizyka, punktacja
 js/art.js         paleta, klasa Pix, sprite'y rysowane ręcznie
 js/art_proc.js    kafelki proceduralne, font, logo
-js/levels.js      mapy 6 poziomów (do edycji w zwykłym edytorze)
+js/levels.js      mapy 16 poziomów (do edycji w zwykłym edytorze)
 js/level.js       mapa poziomu: typy pól, autotiling
 js/physics.js     kolizje prostokąt–siatka
 js/entities.js    gracz, wrogowie, pociski, przedmioty, drzwi, lasery, platformy, efekty
@@ -131,6 +161,7 @@ dev/bot.js        bot: liczy przejścia poziomów do pokazu
 dev/browser.mjs   testy w headless Chrome: klawisze, stan gry, zrzuty ekranu
 dev/scen/*.mjs    scenariusze testów w przeglądarce
 dev/preview.js    podgląd całej grafiki w PNG
+dev/mapa.js       podgląd całego poziomu w PNG
 dev/load.js       wczytywanie skryptów gry w Node (vm) i prosty koder PNG
 ```
 
@@ -138,7 +169,9 @@ dev/load.js       wczytywanie skryptów gry w Node (vm) i prosty koder PNG
 
 ```
 node dev/check.js                          # grafika, poziomy, osiągalność, test losowy, napisy; kod wyjścia 1 = błąd
+node dev/check.js 7 9                      # to samo tylko dla poziomów 7 i 9
 node dev/preview.js podglad.png 3          # wszystkie arkusze grafiki w skali 3
+node dev/mapa.js 7 mapa7.png               # cały poziom 7 w PNG (niewidoczne znaczniki ':' jako różowe kropki)
 node dev/browser.mjs dev/scen/przebieg.mjs # scenariusz w headless Chrome; zrzuty w dev/out/
 node dev/bot.js                            # nagrania pokazu dla wszystkich poziomów (kilka–kilkanaście minut)
 node dev/bot.js 4                          # tylko poziom 4 (pozostałe nagrania zostają)

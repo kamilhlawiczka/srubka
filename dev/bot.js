@@ -11,10 +11,14 @@
      (bieg, skok krótki / długi, drabina, zeskok, plecak, czekanie) albo czekanie na platformę.
      Strzał to odruch: bot strzela, gdy wróg jest przed nim na linii strzału.
    - Heurystyka: odległość do celu po siatce kafelków z przybliżoną fizyką (skok najwyżej 2 pola w górę,
-     drabiny, pomosty, jazda platformą; z plecakiem – lot w dowolną stronę) plus kara za wrogów na linii strzału.
+     drabiny, pomosty, jazda platformą i windą w jej tempie; z plecakiem – lot w dowolną stronę) plus kara
+     za wrogów na linii strzału. Czekanie na platformę liczy się jak jeden ruch – jest nieuniknione.
+     W etapie „zniszcz działko” celem są pola, z których da się je trafić (ten sam rząd, w zasięgu blastera,
+     bez przeszkody), a życie tego działka liczy się zawsze, nie tylko na jego linii strzału.
    - Ruch, po którym robot ginie (wróg, laser, kolce, kwas, upadek), odpada. Od dronów bot trzyma
      dodatkowy margines 1,5 px, bo ich falowanie liczy Math.sin, który w innych przeglądarkach może się
-     różnić na ostatnim bicie.
+     różnić na ostatnim bicie. Cel etapu (np. karta) liczy się dopiero wtedy, gdy z tego miejsca robot
+     może jeszcze przeżyć kilka kolejnych ruchów – inaczej następny etap zaczynałby się w pułapce.
    - Gotowe nagranie jest jeszcze raz odtwarzane od początku poziomu (tak jak w grze) i sprawdzane. */
 const fs = require('fs');
 const path = require('path');
@@ -140,9 +144,11 @@ function actions(w, prev) {
   if (ladderHere || (p.onGround && L.ladder(col, feet + 1))) acts.push(hold(BIT.down));
   if (p.onGround && Phys.onOneWay(L, p) && !L.ladder(col, feet + 1)) acts.push(press(0, 3, BIT.down));   // zeskok z pomostu
   if (p.hasJet && p.fuel > 0) for (const d of D) acts.push(hold(d | BIT.jet));
-  // długie czekanie jako jeden ruch: inaczej każdy krok czekania byłby osobnym stanem do sprawdzenia
-  if (p.onGround && !p.platform && w.platforms.some(pf => Math.abs(pf.cx - p.cx) < 240 && Math.abs(pf.y - (p.y + p.h)) < 40) &&
-      !platformClose(w)) acts.push({ waitPlatform: true });
+  // długie czekanie jako jeden ruch: inaczej każdy krok czekania byłby osobnym stanem do sprawdzenia.
+  // Na platformę poziomą czeka się na jej wysokości, na windę – obok jej szybu, gdziekolwiek akurat jest.
+  const waitable = pf => pf.axis === 'y' ? Math.abs(pf.cx - p.cx) < 64
+    : Math.abs(pf.cx - p.cx) < 240 && Math.abs(pf.y - (p.y + p.h)) < 40;
+  if (p.onGround && !p.platform && w.platforms.some(waitable) && !platformClose(w)) acts.push({ waitPlatform: true });
   return acts;
 }
 
@@ -170,7 +176,7 @@ function makeField(w, target, jet, stands) {
   const pass = (c, r) => c >= 0 && c < W && r >= 0 && r < H && !L.solid(c, r) && !'^v~'.includes(L.at(c, r));
   const support = (c, r) => L.solid(c, r + 1) || L.oneWay(c, r + 1) || stands.has(c + ',' + r);
   const grounded = (c, r) => support(c, r) || L.ladder(c, r);
-  // po samej trasie platformy się jedzie, nie biegnie: 16 px przy 32 px/s = 30 kroków na pole
+  // po samej trasie platformy się jedzie, nie biegnie: 16 px przy 32 px/s = 30 kroków na pole (w bok i w górę)
   const ride = (c, r) => stands.has(c + ',' + r) && !L.solid(c, r + 1) && !L.oneWay(c, r + 1);
   const RIDE_F = T / CFG.PLATFORM_V * 60;
   const id = (c, r, b) => (r * W + c) * B + b;
@@ -190,11 +196,13 @@ function makeField(w, target, jet, stands) {
         edge(from, c, r - 1, 0, 10); edge(from, c, r + 1, 0, L.oneWay(c, r + 1) ? 10 : 5);
         continue;
       }
-      const gr = grounded(c, r);
-      const u = gr ? UPS : Math.floor(b / (SIDE + 1)), s = gr ? SIDE : b % (SIDE + 1);
-      if (gr || s > 0) for (const dc of [-1, 1]) edge(from, c + dc, r, bud(u, gr ? SIDE - 1 : s - 1), ride(c, r) && ride(c + dc, r) ? RIDE_F : RUN_F);
+      // Z platformy skok nie daje zapasu w bok: platforma i tak jedzie swoim tempem, a podskakując nad kwasem
+      // nie da się jej wyprzedzić. Bez tego heurystyka uznawałaby skakanie wzdłuż trasy za szybsze od jazdy.
+      const gr = grounded(c, r), onRide = ride(c, r);
+      const u = gr ? UPS : Math.floor(b / (SIDE + 1)), s = gr ? (onRide ? 0 : SIDE) : b % (SIDE + 1);
+      if (gr || s > 0) for (const dc of [-1, 1]) edge(from, c + dc, r, bud(u, gr ? Math.max(0, s - 1) : s - 1), onRide && ride(c + dc, r) ? RIDE_F : RUN_F);
       if (L.ladder(c, r) || L.ladder(c, r - 1)) edge(from, c, r - 1, FULL, 15);
-      else if (u > 0) edge(from, c, r - 1, bud(u - 1, s), RUN_F);
+      else if (u > 0) edge(from, c, r - 1, bud(u - 1, s), ride(c, r) && ride(c, r - 1) ? RIDE_F : RUN_F);   // winda jedzie powoli
       if (L.ladder(c, r + 1)) edge(from, c, r + 1, FULL, 15);
       else edge(from, c, r + 1, bud(0, Math.min(SIDE, s + 1)), L.oneWay(c, r + 1) ? 10 : 5);
     }
@@ -202,7 +210,7 @@ function makeField(w, target, jet, stands) {
   // Dijkstra od celu po krawędziach odwróconych
   const dist = new Float64Array(N).fill(Infinity);
   const heap = new Heap();
-  for (let b = 0; b < B; b++) { dist[id(target.c, target.r, b)] = 0; heap.push(0, id(target.c, target.r, b)); }
+  for (const t of [].concat(target)) for (let b = 0; b < B; b++) { dist[id(t.c, t.r, b)] = 0; heap.push(0, id(t.c, t.r, b)); }
   while (heap.size) {
     const [d, v] = heap.pop();
     if (d > dist[v]) continue;
@@ -283,9 +291,11 @@ function stateKey(w, prev) {
       break;                              // wszystkie lasery mają wspólny zegar
     }
   }
+  // Platforma tuż obok liczy się dokładnie (od niej zależy skok); na dalszą czeka się osobnym ruchem,
+  // więc jej położenie pomijamy – inaczej każdy skok w miejscu podczas czekania byłby nowym stanem.
   for (const pf of w.platforms) {
     if (pf === p.platform) parts.push('P' + pf.dir);
-    else if (near(pf, 220, 160)) parts.push('p' + Math.floor(pf.x / 8) + '.' + Math.floor(pf.y / 8) + pf.dir);
+    else if (near(pf, 72, 56)) parts.push('p' + Math.floor(pf.x / 8) + '.' + Math.floor(pf.y / 8) + pf.dir);
   }
   for (const it of w.items) if (it.kind === 'fuel' && near(it, 64, 64)) parts.push('f' + (it.visible ? 0 : Math.ceil(it.respawn)));
   return parts.join(',');
@@ -293,21 +303,37 @@ function stateKey(w, prev) {
 
 // Działko na linii strzału to kłopot: strzela w plecy, gdy robot czeka (na platformę, na laser).
 // Każde jego życie dolicza się do heurystyki, więc bot woli je zestrzelić albo się od niego oddalić.
-function threat(w) {
+function threat(w, target) {
   const p = w.player;
   if (!p.hasGun) return 0;
   let hp = 0;
   for (const e of w.enemies) {
-    if (isTurret(e) && Math.abs(e.cy - p.cy) < 24 && Math.abs(e.cx - p.cx) < 200 && w.lineOfSight(p.cx, p.y + 7, e.cx)) hp += e.hp;
+    if (!isTurret(e)) continue;
+    // działko, które jest celem etapu, liczy się zawsze – wejście na jego linię strzału nie może być karą,
+    // bo tylko stamtąd da się je zestrzelić
+    if (target && target(e)) hp += e.hp;
+    else if (Math.abs(e.cy - p.cy) < 24 && Math.abs(e.cx - p.cx) < 200 && w.lineOfSight(p.cx, p.y + 7, e.cx)) hp += e.hp;
   }
   return hp * 60;
+}
+
+// Czy z tego stanu istnieje ciąg `depth` ruchów, po którym robot żyje.
+const SAFE_DEPTH = 4;
+function survives(w, prev, depth) {
+  if (depth === 0) return true;
+  for (const plan of actions(w, prev)) {
+    const w2 = cloneWorld(w);
+    const r = run(w2, plan, prev, () => false);
+    if (!r.dead && survives(w2, r.bits[r.bits.length - 1], depth - 1)) return true;
+  }
+  return false;
 }
 
 // ---------------- przeszukiwanie jednego etapu ----------------
 // Węzeł w kolejce nie trzyma własnej kopii świata (za dużo pamięci): ma rodzica i klawisze ruchu,
 // a świat odtwarza się przy rozwijaniu. Rodzic oddaje swój świat, gdy wszystkie dzieci zejdą z kolejki.
 function searchLeg(start, prev0, goalFn, fields, { weight: WEIGHT, limit: MAX_EXPAND }) {
-  const h = w => (w.player.hasJet && w.player.fuel > 0.2 ? fields.jet : fields.walk)(w.player) + threat(w);
+  const h = w => (w.player.hasJet && w.player.fuel > 0.2 ? fields.jet : fields.walk)(w.player) + threat(w, fields.target);
   const t0 = Date.now();
   const best = new Map();
   const open = new Heap();
@@ -331,7 +357,13 @@ function searchLeg(start, prev0, goalFn, fields, { weight: WEIGHT, limit: MAX_EX
       const r = run(w2, plan, n.prev, goalFn);
       if (r.dead) continue;
       generated++;
-      const child = { parent: n, bits: r.bits, g: n.g + r.bits.length, prev: r.bits[r.bits.length - 1], live: 0 };
+      // Czekanie na platformę liczy się jak jeden zwykły ruch: i tak jest nieuniknione, a liczone w całości
+      // sprawiałoby, że A* najpierw sprawdzałby każdy skok w miejscu, jaki da się zrobić w tym czasie.
+      const cost = plan.waitPlatform ? Math.min(CHUNK, r.bits.length) : r.bits.length;
+      const child = { parent: n, bits: r.bits, g: n.g + cost, prev: r.bits[r.bits.length - 1], live: 0 };
+      // Cel zaliczony tylko wtedy, gdy da się z niego jeszcze uciec – np. karta wzięta między dwoma pełzakami
+      // pod kolcami bywa pułapką i następny etap nie miałby żadnego ruchu.
+      if (r.goal && !survives(w2, child.prev, SAFE_DEPTH)) continue;
       if (r.goal) {
         const frames = [];
         for (let m = child; m; m = m.parent) frames.unshift(...m.bits);
@@ -364,7 +396,7 @@ function searchLeg(start, prev0, goalFn, fields, { weight: WEIGHT, limit: MAX_EX
 // (na platformę, na laser) obok niego kończy się źle. Etap działka, którego nie da się zniszczyć, pomijamy.
 const cellOf = e => ({ c: Math.floor(e.cx / T), r: Math.floor(e.cy / T) });
 
-function planGoals(w0, fieldTo) {
+function planGoals(w0, fieldTo, jetTo) {
   const st = w0.level.start;
   const far = it => Math.abs(it.cx / T - st.tx) + Math.abs(it.cy / T - st.ty);
   const gear = ['blaster', 'jetpack'].map(k => w0.items.find(it => it.kind === k)).filter(Boolean).sort((a, b) => far(a) - far(b));
@@ -373,13 +405,19 @@ function planGoals(w0, fieldTo) {
     { name: 'door', cell: { c: Math.floor(w0.door.cx / T), r: Math.floor((w0.door.y + w0.door.h - 1) / T) } }];
   const turrets = w0.enemies.filter(isTurret).map(e => ({ name: `turret@${Math.floor(e.x / T)},${Math.floor(e.y / T)}`, cell: cellOf(e) }));
   const dist = (field, cell) => field({ cx: cell.c * T + 8, y: cell.r * T + 3, h: CFG.P_H, onGround: true });
+  // odległość z pola from do pola to: pieszo, a po zdobyciu plecaka – krótsza z dróg pieszej i w locie
+  let jet = false;
+  const distTo = (to, from) => {
+    const d = dist(fieldTo(to), from);
+    return jet && jetTo ? Math.min(d, dist(jetTo(to), from)) : d;
+  };
   const goals = [];
   let from = { c: st.tx, r: st.ty }, gun = false;
   for (const g of base) {
-    if (gun) {
-      const toGoal = fieldTo(g.cell), direct = dist(toGoal, from);
+    const direct = gun ? distTo(g.cell, from) : 0;
+    if (gun && direct < 5000) {                                      // 5000 = nieosiągalne: nie wiadomo, co jest „po drodze”
       const onWay = turrets.filter(t => !t.used)
-        .map(t => ({ t, a: dist(fieldTo(t.cell), from), b: dist(toGoal, t.cell) }))
+        .map(t => ({ t, a: distTo(t.cell, from), b: distTo(g.cell, t.cell) }))
         .filter(x => x.a + x.b <= direct * 1.2 + 150)
         .sort((x, y) => x.a - y.a);
       for (const x of onWay) { x.t.used = true; goals.push(x.t); }
@@ -387,14 +425,37 @@ function planGoals(w0, fieldTo) {
     goals.push(g);
     from = g.cell;
     if (g.name === 'blaster') gun = true;
+    if (g.name === 'jetpack') jet = true;
   }
   return goals;
 }
 
+// Działko o nazwie turret@x,y (pole, na którym stoi).
+function turretMatch(name) {
+  const [tx, ty] = name.slice(7).split(',').map(Number);
+  return e => isTurret(e) && Math.floor(e.x / T) === tx && Math.floor(e.y / T) === ty;
+}
+
+// Pola, z których bot zestrzeli działko: ten sam rząd (strzał na wysokości działka), w zasięgu blastera,
+// bez ściany ani skrzyni pomiędzy, z podłożem pod nogami.
+function firingCells(L, cell) {
+  const out = [];
+  const reach = Math.floor((CFG.SHOT_RANGE - 20) / T) - 1;
+  for (const dir of [-1, 1]) {
+    for (let k = 1; k <= reach; k++) {
+      const c = cell.c + dir * k;
+      if (c < 0 || c >= L.w || L.solid(c, cell.r)) break;
+      if ('^v~'.includes(L.at(c, cell.r))) continue;
+      if (L.solid(c, cell.r + 1) || L.oneWay(c, cell.r + 1)) out.push({ c, r: cell.r });
+    }
+  }
+  return out.length ? out : [cell];
+}
+
 function goalDone(name) {
   if (name.startsWith('turret@')) {
-    const [tx, ty] = name.slice(7).split(',').map(Number);
-    return w => !w.enemies.some(e => isTurret(e) && Math.floor(e.x / T) === tx && Math.floor(e.y / T) === ty);
+    const match = turretMatch(name);
+    return w => !w.enemies.some(match);
   }
   return { blaster: w => w.player.hasGun, jetpack: w => w.player.hasJet, key: w => w.player.hasKey, door: w => w.finished }[name];
 }
@@ -409,12 +470,22 @@ function solveLevel(i, opts = {}) {
     if (!walkFields.has(k)) walkFields.set(k, makeField(w0, cell, false, stands));
     return walkFields.get(k);
   };
-  const plan = planGoals(w0, fieldTo);
+  const jetFields = new Map();
+  const jetTo = cell => {
+    const k = cell.c + ',' + cell.r;
+    if (!jetFields.has(k)) jetFields.set(k, makeField(w0, cell, true, stands));
+    return jetFields.get(k);
+  };
+  const plan = planGoals(w0, fieldTo, jetTo);
   const goals = [];
   let w = w0, prev = 0;
   const frames = [];
   for (const goal of plan) {
-    const fields = { walk: fieldTo(goal.cell), jet: makeField(w0, goal.cell, true, stands) };
+    let fields = { walk: fieldTo(goal.cell), jet: jetTo(goal.cell) };
+    if (goal.name.startsWith('turret@')) {
+      const cells = firingCells(w0.level, goal.cell);
+      fields = { walk: makeField(w0, cells, false, stands), jet: makeField(w0, cells, true, stands), target: turretMatch(goal.name) };
+    }
     console.log(`  etap: ${goal.name} (pole ${goal.cell.c},${goal.cell.r})`);
     const done = goalDone(goal.name);
     let r = null;

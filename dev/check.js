@@ -1,5 +1,5 @@
 'use strict';
-/* Kontrola gry bez przeglądarki: node dev/check.js
+/* Kontrola gry bez przeglądarki: node dev/check.js [numery poziomów, np. 7 9]   (domyślnie wszystkie)
    1) grafika się buduje (sprite'y mają poprawne wiersze),
    2) każdy poziom się wczytuje i ma start, kartę i wyjście,
    3) przeszukanie osiągalności prawdziwą fizyką gracza: z każdego miejsca, w którym da się stać,
@@ -34,7 +34,7 @@ function platformPaths(w) {
     }
     for (const c of cells) {
       const [tx, ty] = c.split(',').map(Number);
-      if ('.:'.includes(L.grid[ty][tx])) L.grid[ty][tx] = '=';
+      if ('.:,~'.includes(L.grid[ty][tx])) L.grid[ty][tx] = '=';   // także w kosmosie i tuż nad kwasem
     }
   }
 }
@@ -55,7 +55,7 @@ function checkLevel(i) {
   for (const dir of [-1, 1]) macros.push({ dir, run: 14 });
   for (const dir of [-1, 0, 1]) for (const run of [0, 12]) for (const hold of [4, 60]) macros.push({ dir, run, hold });
   macros.push({ climb: -1 }, { climb: 1 }, { drop: true });
-  if (hasJet) for (const dir of [-1, 0, 1]) for (const jet of [15, 40, 80]) macros.push({ dir, run: 0, jet });
+  if (hasJet) for (const dir of [-1, 0, 1]) for (const jet of [15, 40, 80, 150]) if (dir || jet < 150) macros.push({ dir, run: 0, jet });
 
   const touched = new Set();
   const doorReach = { ok: false };
@@ -183,7 +183,9 @@ function checkDemo(i) {
   else console.log(`  pokaz bota: ${(frames.length / 60).toFixed(1)} s, kończy się w drzwiach`);
 }
 
+const only = process.argv.slice(2).map(Number).filter(n => n >= 1 && n <= LEVELS.length);
 LEVELS.forEach((def, i) => {
+  if (only.length && !only.includes(i + 1)) return;
   console.log(`poziom ${i + 1}: ${def.name}`);
   try { checkLevel(i); smoke(i); checkDemo(i); } catch (e) { fail(e.stack); }
 });
